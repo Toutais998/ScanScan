@@ -23,6 +23,9 @@ export const api = {
   loadClipboardImage: () => call<ImagePayload>("load_clipboard_image"),
   pickImage: () => call<ImagePayload | null>("pick_image"),
   loadImagePath: (path: string) => call<ImagePayload>("load_image_path", { path }),
+  pickFile: () => invoke<string | null>("pick_file_path"),
+  readFileBase64: (path: string) => invoke<string>("read_file_base64", { path }),
+  loadImageBase64: (data: string) => invoke<ImagePayload>("load_image_base64", { data }),
   recognizeText: (imageId: string, engine?: TextEngine) =>
     call<TextResult>("recognize_text", { imageId, engine: engine ?? null }),
   recognizeFormula: (imageId: string) =>
@@ -47,5 +50,6 @@ export const api = {
   windowMinimize: () => call<void>("window_minimize"),
   windowToggleMaximize: () => call<void>("window_toggle_maximize"),
   windowClose: () => call<void>("window_close"),
+  quitApp: () => invoke<void>("quit_app"),
   toastHide: () => call<void>("toast_hide"),
 };

@@ -92,6 +92,20 @@ Temporary paths are ASCII by construction.
 - Accessibility: visible focus rings, keyboard reachable controls, contrast >= 4.5:1 for text, prefers-reduced-motion fallback (bar still must complete in 3 s).
 - Aesthetic direction: premium "optical lab / paper" tool, dark-first, restrained accent, generous whitespace, precise typography; avoid generic purple SaaS gradients and emoji-heavy UI. Claude supplies the final visual spec.
 
+## 6.1 PDF multi-page workspace (2026-12-04)
+
+- `src/lib/pdf.ts` loads a PDF from base64 (`loadPdfFromBase64`), renders a page to PNG (`renderPagePngBase64`, `OCR_SCALE = 2`) and merges recognized text as `--- 第 X 页 ---` blocks.
+- `PdfWorkspace.tsx` renders the thumbnail grid: page badge (current order), batch highlight (`[batchStart, batchEnd)`), drag reorder (HTML5 DnD) and per-page 90° rotation; rotating re-renders the thumbnail so the rotation is baked into the OCR input.
+- Batch state machine lives in `App.tsx`: 10 pages per batch in current order; `initial` -> `开始识别（第 X–Y 页）`, `dirty` (order/rotation changed in batch) -> `重新识别当前 10 页`, `batch-done` -> `继续识别（第 X–Y 页）`, `all-done` -> disabled `全部识别完成`.
+- Pages are recognized sequentially (render -> `load_image_base64` -> `recognize_*`), so the 8-image `ImageStore` never overflows. After every batch the merged result is copied to the clipboard.
+
+## 6.2 macOS tray capture and native chrome (2026-12-04)
+
+- Tray: right-click menu (first item `区域截屏识别`), left click starts capture on macOS (`tray-icon` never emits `DoubleClick` on macOS); Windows keeps left-click = show window.
+- `commands::capture_region` runs `/usr/sbin/screencapture -i -c`, reads the clipboard image, shows/focuses the main window and emits `capture:ready`; `capture:cancelled` on Esc.
+- The macOS overlay enables `decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`; `TitleBar.tsx` hides the custom window buttons on macOS and reserves 76px for the native traffic lights. The base `tauri.conf.json` is untouched (Windows keeps `decorations:false`).
+- A standard macOS app menu (应用 / 编辑 / 窗口) is registered under `#[cfg(target_os = "macos")]` so native copy/paste/undo shortcuts work inside the webview.
+
 ## 7. Repo layout
 ```
 ScanScan/

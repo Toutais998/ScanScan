@@ -28,6 +28,13 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | **macOS** `.app` 打包 | `tauri build --config src-tauri/tauri.macos.conf.json` | ✅ 生成、ad-hoc 签名并安装到 `/Applications/ScanScan.app`（14.4 MB，含 `Resources/sidecar`） |
 | **macOS** 资源打包 | `bundle.resources`（map 形式） | ✅ `Contents/Resources/sidecar/{ocr_worker.py,formula_worker.py,requirements.txt,models/slanet-plus.onnx}`，未包含 `.venv` |
 | **macOS** 独立运行（仓库 `sidecar` 改名） | `mv sidecar sidecar.bak` 后启动 `.app` | ✅ 文本全局热键 PASS、表格 5×4 PASS（763 ms）、公式 MPS PASS（9134 ms）；已还原 `sidecar` |
+| macOS 原生标题栏 | 启动截图 / `file` | ✅ 左上角原生红黄绿交通灯、自定义右上按钮隐藏、`Mach-O 64-bit executable arm64` |
+| macOS 原生菜单 | 菜单栏截图 | ✅ 显示「ScanScan / 编辑 / 窗口」，含撤销/重做/剪切/复制/粘贴/全选 |
+| PDF 多页批量（12 页测试件） | 打开 PDF → 开始识别（第 1–10 页） | ✅ 10 页全部完成（470–838 ms/页），按钮转为「继续识别（第 11–12 页）」 |
+| PDF 合并与剪贴板 | `pbpaste` | ✅ `--- 第 1 页 ---` … `--- 第 10 页 ---` 共 10 段，自动复制 |
+| PDF 批次 2 | 继续识别 | ✅ 11–12 页完成，按钮转为「全部识别完成」（禁用） |
+| PDF 旋转与 dirty | 旋转当前批次页 | ✅ 页面旋转 90°、状态回「待识别」、按钮变为「重新识别当前 10 页」 |
+| PDF 就地模式切换 | 切换到表格模式 | ✅ 保留 PDF，自动以表格模式重跑当前批次并合并行 |
 | **macOS** 公式 worker 冒烟 | `formula_worker.py`（TexTeller Py3.14 + torch 2.14） | ✅ `ready` device=mps（init 10.4 s）、LaTeX 正确（5.6 s） |
 | **macOS** 公式离线默认模型 | `SCANSCAN_TEXTELLER_MODEL` 置空 | ✅ `load_model(None)` 从 HF 缓存加载，全程离线 |
 | **macOS** 缺 TexTeller 降级 | 解释器缺失 | ✅ 公式状态 `unavailable`，标题栏不误报「服务异常」 |
@@ -89,7 +96,9 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | `components/TitleBar.tsx` | 54 | 无边框标题栏、服务状态、窗口控制 |
 | `components/ModeRail.tsx` | 62 | 三模式 Tab、roving tabindex、设置入口 |
 | `components/SourceCard.tsx` | 92 | 粘贴/打开/拖放/图片预览；识别中禁用输入 |
-| `components/ResultPane.tsx` | 380 | 文本/公式/表格结果、复制、编辑、导出、错误/骨架状态 |
+| `components/ResultPane.tsx` | 396 | 文本/公式/表格结果、复制、编辑、导出、错误/骨架状态；主按钮文案可由 props 覆盖（PDF 批次） |
+| `components/PdfWorkspace.tsx` | 97 | PDF 缩略图网格：页码、批次高亮、拖拽重排、单页旋转、状态标签 |
+| `lib/pdf.ts` | 70 | pdfjs 加载、页面渲染为 PNG/base64、`--- 第 X 页 ---` 合并 |
 | `components/SettingsDrawer.tsx` | 297 | 设置抽屉、路径、诊断、焦点陷阱 |
 | `components/Ui.tsx` | 105 | Badge/Spinner/Switch/Segmented/StatusRow/Kbd |
 | `styles/tokens.css` | 169 | 唯一颜色/字号/间距/动效 token 源 |
@@ -214,6 +223,7 @@ codesign --force --deep --sign - /tmp/scanscan-target/release/bundle/macos/ScanS
 
 ## 9. 变更记录
 
+- 2026-12-04（四）：PDF 多页批量识别 + macOS 托盘区域截屏 + 就地模式切换 + 原生标题栏。新增 `src/lib/pdf.ts`、`src/components/PdfWorkspace.tsx`、`src/styles/pdf.css`；Rust 新增 `read_file_base64` / `load_image_base64` / `pick_file_path` 命令与 `capture_region`（`screencapture -i -c`）、macOS 原生 App/编辑/窗口菜单、托盘「区域截屏识别」；macOS 叠加配置开启原生红绿灯（`decorations:true` + `titleBarStyle:Overlay` + `hiddenTitle:true`），前端按平台隐藏自定义窗口按钮。
 - 2026-12-04（三）：macOS `.app` 自包含打包。`tauri.macos.conf.json` 增加 map 形式 `bundle.resources`，把 `sidecar` 脚本与 `slanet-plus.onnx` 写入 `Contents/Resources/sidecar`；`resolve_root()` 增加 `resource_dir` / `_up_` 探测；新增外部解释器回退 `~/.scanscan/sidecar-venv`（`SCANSCAN_OCR_PYTHON` 可覆盖）；TexTeller 候选增加 `$HOME` 常见布局。以「仓库 `sidecar` 改名」方式验证文本/表格/公式三模式全部 PASS。同时清理 TexTeller 仓库 32 MB 日志与全部 `__pycache__`。
 - 2026-12-04（二）：macOS 公式识别打通。`formula_worker.py` 支持 CUDA→MPS→CPU 自动设备选择、空模型目录走 HuggingFace 离线缓存、模型目录错误给出中文修复提示；`settings.rs` 新增 TexTeller 跨平台探测（仓库上级 `Python/TexTeller`、上两级、`~/TexTeller`）与旧路径迁移，`formula_model_dir` 缺省为空；`workers.rs` 在解释器缺失时降级为 `unavailable` 而非 `error`；`commands.rs` 的 `restart_workers` 改为遵循用户 preload 设置；前端占位符平台化、公式结果标注 MPS。
 - 2026-12-04：macOS 跨平台移植。`windows` crate 改为 Windows 目标专属依赖；新增 `native_ocr_stub.rs`；`toast`/`settings`/`workers` 平台分支化；新增 `tauri.macos.conf.json` 与 `icon.icns`；macOS sidecar 用 CPython 3.13.18 重建并冒烟通过；`.app` 打包、ad-hoc 签名并安装到 `/Applications`；`.gitignore` 全面重写并取消跟踪 `src-tauri/gen/schemas/`；README/AGENTS 增补 macOS 章节与中文提交约定。

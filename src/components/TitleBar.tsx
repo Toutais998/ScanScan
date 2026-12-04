@@ -1,6 +1,8 @@
 import { api } from "../api";
 import type { RuntimeStatus } from "../types";
 
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+
 function overallStatus(runtime: RuntimeStatus): { state: string; label: string } {
   if (runtime.ocr.state === "error" || runtime.formula.state === "error")
     return { state: "error", label: "服务异常" };
@@ -19,7 +21,7 @@ export function TitleBar({
 }) {
   const status = overallStatus(runtime);
   return (
-    <header className="titlebar">
+    <header className={"titlebar" + (IS_MAC ? " titlebar--macos" : "")}>
       <div className="titlebar-brand" data-tauri-drag-region>
         <span className="brand-mark">
           <svg width="18" height="18" viewBox="0 0 24 24" fill="none" aria-hidden="true">
@@ -36,19 +38,21 @@ export function TitleBar({
       <div
         className="titlebar-drag"
         data-tauri-drag-region
-        onDoubleClick={() => void api.windowToggleMaximize()}
+        onDoubleClick={IS_MAC ? undefined : () => void api.windowToggleMaximize()}
       />
-      <div className="window-actions">
-        <button type="button" className="window-btn" aria-label="最小化" onClick={() => void api.windowMinimize()}>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" strokeWidth="1.2" /></svg>
-        </button>
-        <button type="button" className="window-btn" aria-label="最大化/还原" onClick={() => void api.windowToggleMaximize()}>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.3" y="2.3" width="7.4" height="7.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
-        </button>
-        <button type="button" className="window-btn close" aria-label="关闭到托盘" onClick={() => void api.windowClose()}>
-          <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m2.6 2.6 6.8 6.8M9.4 2.6 2.6 9.4" stroke="currentColor" strokeWidth="1.2" /></svg>
-        </button>
-      </div>
+      {!IS_MAC && (
+        <div className="window-actions">
+          <button type="button" className="window-btn" aria-label="最小化" onClick={() => void api.windowMinimize()}>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="M2 6h8" stroke="currentColor" strokeWidth="1.2" /></svg>
+          </button>
+          <button type="button" className="window-btn" aria-label="最大化/还原" onClick={() => void api.windowToggleMaximize()}>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><rect x="2.3" y="2.3" width="7.4" height="7.4" rx="1" fill="none" stroke="currentColor" strokeWidth="1.2" /></svg>
+          </button>
+          <button type="button" className="window-btn close" aria-label="关闭到托盘" onClick={() => void api.windowClose()}>
+            <svg width="12" height="12" viewBox="0 0 12 12" aria-hidden="true"><path d="m2.6 2.6 6.8 6.8M9.4 2.6 2.6 9.4" stroke="currentColor" strokeWidth="1.2" /></svg>
+          </button>
+        </div>
+      )}
     </header>
   );
 }

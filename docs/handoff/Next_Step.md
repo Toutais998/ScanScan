@@ -1,62 +1,62 @@
 # Next_Step · 后续工作建议
 
-> 本轮已完成原 P0 #1「sidecar 打包进 `.app`」。剩余项按优先级排列。
+> 本轮完成 PDF 多页批量识别、macOS 托盘区域截屏、就地模式切换、macOS 原生标题栏与菜单。
 
 ## P0 · 必须尽快处理
 
-### 1. 代码签名与公证
+### 1. 托盘截屏的人工验收
 
-- 现状：ad-hoc 签名（`codesign --sign -`），仅本机可用。
-- 建议：Developer ID Application 证书 → `bundle.macOS.signingIdentity` → `notarytool` 公证 → `stapler`。
+- 现状：触发/取消链路已实现并静态审计通过，但交互式框选无法自动化，未完成「真实框选 → 自动识别」实拍。
+- 建议：手动单击菜单栏托盘图标 → 框选一段带文字的屏幕区域 → 确认主窗口自动聚焦并出现识别结果；同时确认未授权「屏幕录制」时的兜底提示。
 
-### 2. 外部运行时的一键准备脚本
+### 2. 代码签名与公证
 
-- 现状：`~/.scanscan/sidecar-venv` 需手动 `cp -a`，TexTeller venv 需自行部署。
-- 建议：新增 `scripts/setup_macos_runtime.sh`：创建 `~/.scanscan/sidecar-venv`（或用 `uv venv` 重建）、校验 TexTeller 路径与 HF 缓存、打印诊断结果。
+- 现状：ad-hoc 签名，仅本机可用。
+- 建议：Developer ID → `bundle.macOS.signingIdentity` → `notarytool` → `stapler`。
 
 ## P1 · 体验与稳健性
 
-### 3. 资源版本校验
+### 3. PDF 批次可配置与取消
 
-- 现状：`Resources/sidecar` 是构建快照；若只替换 `.app` 未重建，脚本可能过期。
-- 建议：构建时注入 `sidecar` 内容哈希（`build.rs` → `env!`），启动时与运行中的 worker 脚本比对并提示。
+- 现状：固定 10 页/批，无「取消当前批次」按钮。
+- 建议：设置中提供批大小（5/10/20），并在批次运行时提供取消入口（中断后保留已完成页）。
 
-### 4. Windows 实机回归
+### 4. PDF 性能
 
-- Windows 侧仍以「`tauri.conf.json` / `native_ocr.rs` / `Cargo.toml` 逐字节未改 + Win32 分支保留 + 只读审计」保证。
-- 建议在 Windows 机器执行 `vcvars64` → `npm run tauri build` → `test_workers.py` → `e2e_smoke.ps1` → `e2e_modes.ps1`。
+- 现状：串行渲染 + 串行识别，10 页文本约 5–6 s；公式模式每页 ~6 s，10 页约 1 分钟。
+- 建议：预渲染下一页（overlap），公式模式给出预计耗时提示。
 
-### 5. 双平台 CI
+### 5. 拖拽重排的可测性
 
-- GitHub Actions matrix：`windows-latest`（MSVC）+ `macos-latest`（arm64），跑 `npm run build`、`cargo check`、worker 冒烟。
+- 现状：HTML5 DnD 无法被自动化脚本可靠模拟。
+- 建议：补充键盘重排（如 ⌥↑/⌥↓ 移动选中页），既提升可达性也便于回归测试。
 
-### 6. 单实例与窗口状态
+### 6. Windows 实机回归
 
-- 未引入 `tauri-plugin-single-instance` / `tauri-plugin-window-state`。
+- Windows 侧仍以「配置文件逐字节未改 + 只读审计」保证；建议在 Windows 上跑 `e2e_smoke.ps1`、`e2e_modes.ps1` 与一次 PDF 流程。
 
 ## P2 · 长期演进
 
-### 7. TexTeller 仓库纳入 Git
+### 7. PDF 版面分析
 
-- 当前非 Git 仓库，无法追踪文档与本地改动。建议 `git init` + `.gitignore`（`.venv/`、`__pycache__/`、`*.log`、`.DS_Store`）后首次提交（简体中文）。
+- 目前 PDF 页按整页当图片识别；可引入版面检测，自动区分文本/表格/公式区域后分别送对应引擎。
 
-### 8. 完整可移植打包
+### 8. 双平台 CI
 
-- 若要跨机分发：python-build-standalone 或 PyInstaller 打包 sidecar 运行时；TexTeller 模型随包或首次运行提示下载。
+- GitHub Actions matrix（windows-latest + macos-latest）：`npm run build`、`cargo check`、worker 冒烟、PDF 批次脚本化回归。
 
 ### 9. 文档持续同步
 
-- 任何平台行为变化都要同步 `README.md` / `AGENTS.md` / `File_Scan.md` 与 `docs/handoff/`。
-- 提交信息必须使用简体中文（`AGENTS.md` §12）。
+- 任何行为变化同步 `README.md` / `AGENTS.md` / `File_Scan.md` 与 `docs/handoff/`；提交信息必须使用简体中文（`AGENTS.md` §12）。
 
-## 复现本轮验收的最短路径
+## 复现本轮验收
 
 ```bash
 cd /Users/huzirui/Desktop/Code/ScanScan
-mkdir -p ~/.scanscan && cp -a sidecar/.venv ~/.scanscan/sidecar-venv
+npm run build
+CARGO_TARGET_DIR=/tmp/scanscan-target cargo check --manifest-path src-tauri/Cargo.toml
 CARGO_TARGET_DIR=/tmp/scanscan-target npm run tauri build -- --config src-tauri/tauri.macos.conf.json
 codesign --force --deep --sign - /tmp/scanscan-target/release/bundle/macos/ScanScan.app
 rm -rf /Applications/ScanScan.app && cp -R /tmp/scanscan-target/release/bundle/macos/ScanScan.app /Applications/
-# 独立运行验证
-mv sidecar sidecar.bak && open -a /Applications/ScanScan.app && mv sidecar.bak sidecar
+open -a /Applications/ScanScan.app   # 打开 12 页 PDF → 开始识别（第 1–10 页）→ pbpaste 检查分页文本
 ```

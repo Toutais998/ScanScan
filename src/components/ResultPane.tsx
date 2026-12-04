@@ -33,6 +33,9 @@ export function ResultPane({
   engine,
   formulaLoading,
   onRecognize,
+  primaryLabel,
+  onPrimary,
+  primaryDisabled = !hasImage,
   onCopy,
   onRowsChange,
   onDelimiterChange,
@@ -53,6 +56,9 @@ export function ResultPane({
   engine: TextEngine;
   formulaLoading: boolean;
   onRecognize: () => void;
+  primaryLabel?: string;
+  onPrimary?: () => void;
+  primaryDisabled?: boolean;
   onCopy: (text: string, subtitle?: string) => Promise<void>;
   onRowsChange: (rows: string[][]) => void;
   onDelimiterChange: (value: string) => void;
@@ -194,11 +200,11 @@ export function ResultPane({
           <button
             type="button"
             className="btn btn-primary"
-            disabled={!hasImage || busy}
-            onClick={onRecognize}
+            disabled={primaryDisabled || busy}
+            onClick={onPrimary ?? onRecognize}
           >
             {busy ? <Spinner size={14} /> : <IconScan size={15} />}
-            {busy ? "识别中" : "识别"}
+            {primaryLabel ?? (busy ? "识别中" : "识别")}
           </button>
         </div>
       </div>

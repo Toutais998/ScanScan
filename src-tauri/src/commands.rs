@@ -5,10 +5,13 @@ use crate::settings::Settings;
 use crate::toast;
 use crate::workers::{self, Kind};
 use crate::{AppState, RuntimeStatus};
+use base64::{engine::general_purpose::STANDARD, Engine};
 use serde::Serialize;
 use serde_json::json;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
+#[cfg(target_os = "macos")]
+use tauri::Emitter;
 use tauri::{AppHandle, Manager};
 
 #[cfg(windows)]
@@ -83,6 +86,67 @@ pub async fn load_image_path(app: AppHandle, path: String) -> Result<ImagePayloa
         .map_err(|e| format!("读取图片失败: {e}"))?;
     let state = app.state::<AppState>();
     state.images.insert_bytes(&bytes)
+}
+
+#[tauri::command]
+pub fn read_file_base64(path: String) -> Result<String, String> {
+    let meta = std::fs::metadata(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    if meta.len() > 200 * 1024 * 1024 {
+        return Err("文件过大（上限 200 MB）".to_string());
+    }
+    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+    Ok(STANDARD.encode(bytes))
+}
+
+#[tauri::command]
+pub fn load_image_base64(app: AppHandle, data: String) -> Result<ImagePayload, String> {
+    let bytes = STANDARD
+        .decode(data.as_bytes())
+        .map_err(|e| format!("图片解码失败: {e}"))?;
+    let state = app.state::<AppState>();
+    state.images.insert_bytes(&bytes)
+}
+
+#[tauri::command]
+pub fn pick_file_path() -> Result<Option<String>, String> {
+    Ok(rfd::FileDialog::new()
+        .set_title("选择图片或 PDF")
+        .add_filter(
+            "图片或 PDF",
+            &["png", "jpg", "jpeg", "webp", "bmp", "gif", "pdf"],
+        )
+        .pick_file()
+        .map(|path| path.to_string_lossy().to_string()))
+}
+
+#[cfg(target_os = "macos")]
+pub fn capture_region(app: AppHandle) {
+    std::thread::spawn(move || {
+        let status = std::process::Command::new("/usr/sbin/screencapture")
+            .args(["-i", "-c"])
+            .status();
+        match status {
+            Ok(status) if status.success() => {
+                let state = app.state::<AppState>();
+                match images::read_clipboard_image(&state.images) {
+                    Ok(payload) => {
+                        crate::show_main(&app);
+                        let _ = app.emit("capture:ready", payload);
+                    }
+                    Err(error) => {
+                        let _ = app.emit("capture:failed", error);
+                    }
+                }
+            }
+            Ok(_) => {
+                // Non-zero exit means the user pressed Esc in the selection overlay.
+                let _ = app.emit("capture:cancelled", ());
+            }
+            Err(error) => {
+                let _ = app.emit("capture:failed", format!("无法启动截图工具: {error}"));
+            }
+        }
+    });
 }
 
 fn rapid_text(app: &AppHandle, png: &[u8]) -> Result<String, String> {

@@ -50,6 +50,8 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 ### 4. 桌面集成
 
 - 全局热键 **`Alt+Shift+O`**：不打开主窗口，直接识别剪贴板图片 → 自动复制 → 弹出 3 秒提示；
+- **macOS 托盘区域截屏**：单击菜单栏托盘图标呼出系统框选截图（等同 `Cmd+Shift+4` 到剪贴板），截图完成后自动聚焦主窗口并开始识别；右键菜单首项「区域截屏识别」为备用入口；
+- **PDF 多页批量识别**：拖入或打开 PDF 后生成页面缩略图，支持拖拽重排、单页 90° 旋转，按 **10 页/批** 顺序识别，自动合并为 `--- 第 X 页 ---` 分页文本并复制到剪贴板；
 - 托盘菜单：打开主窗口、识别剪贴板图片、退出；关闭主窗口默认最小化到托盘；
 - 无边框主窗口、深色/浅色/跟随系统主题、可拖拽、可调整大小；
 - 所有识别均为本地推理，不上传图片，不需要登录。
@@ -123,6 +125,8 @@ ScanScan/
 │  └─ handoff/                            HANDOFF_SUMMARY / CHANGED_FILES / Next_Step
 ├─ index.html / toast.html                Vite 多页入口
 ├─ src/                                   React 前端（组件、图标、样式、tokens）
+│  ├─ lib/pdf.ts                          pdfjs 渲染与分页合并工具
+│  └─ components/PdfWorkspace.tsx         PDF 缩略图网格（重排 / 旋转 / 批次）
 ├─ src-tauri/                             Rust / Tauri 后端
 │  ├─ src/                                commands · workers · toast · native_ocr · export
 │  ├─ tauri.conf.json                     Windows / 通用配置（保持不变）
@@ -265,6 +269,16 @@ npm run tauri dev                                            # 两端通用
 5. 公式模式：检查 LaTeX 与预览后复制；
 6. 表格模式：修正单元格 → 设置分隔符 → 导出 TXT 或 XLSX；
 7. 任何时候按 `Alt+Shift+O`（macOS 为 `⌥+Shift+O`），都会直接识别当前剪贴板图片（无需主窗口）。
+8. macOS：单击菜单栏托盘图标框选截屏 → 自动识别截图内容；右键菜单首项「区域截屏识别」等效。
+
+### PDF 多页批量识别
+
+1. 把 `.pdf` 拖入窗口，或「打开文件」选择 PDF；左侧生成带页码的缩略图网格。
+2. 批次固定 10 页：首批按钮为「开始识别（第 1–10 页）」。
+3. 拖拽缩略图可重排，悬停卡片点 `↺` / `↻` 可单页旋转；当前批次内发生改动后按钮变为「重新识别当前 10 页」。
+4. 一批完成后按钮变为「继续识别（第 X–Y 页）」，按顺序处理下一批；全部完成后显示「全部识别完成」。
+5. 每批结束后按**当前页面顺序**合并为 `--- 第 1 页 ---` 分页文本并自动复制到剪贴板；表格模式合并行、公式模式合并 LaTeX。
+6. 切换文本 / 表格 / 公式模式会保留图片或 PDF；单图会立即按新模式重跑识别，PDF 在当前批次已识别时会按新模式重跑该批。
 
 ### 关于 3 秒提示
 
@@ -281,6 +295,8 @@ Toast 是独立的透明置顶窗口：文字内容 + 底部 3px 进度条。进
 | `Ctrl+1 / 2 / 3` | `⌘+1 / 2 / 3`   | 切换文本 / 公式 / 表格                                     |
 | `Ctrl+,`         | `⌘+,`           | 打开设置                                                   |
 | `Esc`            | `Esc`           | 关闭设置                                                   |
+| —                | `⌘+W`           | 隐藏主窗口到托盘（应用不退出）                             |
+| —                | `⌘+Q`           | 退出应用（原生 App 菜单）                                  |
 
 ## 设置与配置文件
 
@@ -318,7 +334,8 @@ macOS（Apple Silicon，CPU / ONNX Runtime）实测：
 ## 已知限制
 
 - **没有区域截图功能**：当前依赖截图工具/系统截图进入剪贴板，或拖入文件；
-- **没有 PDF / 批量队列**：v1 聚焦单图三模式；
+- **PDF 仅支持逐页 OCR**：不做版面分析，公式/表格页按所选模式识别；单批固定 10 页；
+- **macOS 区域截屏需要系统「屏幕录制」权限**：首次触发会弹窗申请，拒绝后需到「系统设置 → 隐私与安全性 → 屏幕录制」手动开启；
 - **未生成安装包**：Windows 侧 `bundle.active=false`，仅提供 exe；macOS 侧生成 `.app`（未公证）；PyInstaller/portable sidecar 打包是后续工作；
 - **sidecar 代码与模型已打包，但 Python 运行时仍是外部依赖**：macOS 的 `.app` 自带 `Contents/Resources/sidecar/`（脚本 + `slanet-plus.onnx`），但 OCR 解释器来自 `~/.scanscan/sidecar-venv`（或 `SCANSCAN_OCR_PYTHON`），TexTeller 与 HF 缓存也仍在外部；换机需重新准备这两处运行时；
 - **macOS 公式识别依赖本机 TexTeller 部署**：未部署时公式页会提示未配置，文本/表格不受影响；
@@ -332,6 +349,7 @@ macOS（Apple Silicon，CPU / ONNX Runtime）实测：
 1. **提示 worker 启动失败**：查看配置目录下 `logs/ocr-worker.log`。解释器查找顺序（macOS）：`SCANSCAN_OCR_PYTHON` → `<root>/sidecar/.venv/bin/python3` → `~/.scanscan/sidecar-venv/bin/python3`；Windows 仍为 `sidecar\.venv\Scripts\python.exe`。缺失时可在设置中手动指定，或复制一份：`cp -a sidecar/.venv ~/.scanscan/sidecar-venv`。注意：**已保存过设置的用户**，`settings.json` 里可能留存旧的绝对路径，仓库改名后需要清空该文件或在设置中重新选择解释器（也可用 `SCANSCAN_OCR_PYTHON` 覆盖）。
 2. **公式一直加载/失败**：查看配置目录下 `logs/formula-worker.log`。先确认 TexTeller Python 路径存在（`.../.venv/bin/python3`），再确认模型：留空表示用 HuggingFace 缓存，自定义目录必须含 `config.json`。可用命令行单独冒烟：`printf '{"id":1,"op":"formula","image":"<图片>"}\n' | <TexTellerPython> -u sidecar/formula_worker.py`。
 3. **全局热键无反应**：检查是否被其他软件占用；设置 → 诊断中重启 Worker；确保托盘中的 ScanScan 仍在运行。
+3.1 **macOS 托盘截屏无反应**：确认已授予「屏幕录制」权限；取消框选（Esc）时应用只提示「截图已取消」，不会中断识别；
 4. **导出 Excel 打不开**：确认选择的是 `.xlsx` 后缀；文件由 `rust_xlsxwriter` 生成，Excel/WPS/LibreOffice 均可打开。
 5. **构建时报找不到 link.exe**：请在 MSVC x64 开发者终端运行，或先执行 `vcvars64.bat`（仅 Windows）。
 6. **macOS 提示应用已损坏 / 无法打开**：本地 ad-hoc 签名构建请执行 `xattr -dr com.apple.quarantine /Applications/ScanScan.app`；分发需 Developer ID 签名与公证。

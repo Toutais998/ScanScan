@@ -1,5 +1,41 @@
 {
   "$schema": "https://schema.tauri.app/config/2",
+  "app": {
+    "windows": [
+      {
+        "label": "main",
+        "title": "ScanScan",
+        "width": 1180,
+        "height": 780,
+        "minWidth": 980,
+        "minHeight": 660,
+        "center": true,
+        "resizable": true,
+        "decorations": true,
+        "titleBarStyle": "Overlay",
+        "hiddenTitle": true,
+        "visible": true,
+        "dragDropEnabled": true,
+        "shadow": true
+      },
+      {
+        "label": "toast",
+        "title": "ScanScan Toast",
+        "url": "toast.html",
+        "width": 340,
+        "height": 92,
+        "visible": false,
+        "decorations": false,
+        "transparent": true,
+        "alwaysOnTop": true,
+        "skipTaskbar": true,
+        "resizable": false,
+        "focus": false,
+        "shadow": false,
+        "dragDropEnabled": false
+      }
+    ]
+  },
   "bundle": {
     "active": true,
     "targets": [

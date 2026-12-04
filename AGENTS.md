@@ -143,6 +143,9 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 - Formula worker sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. Never let it download from HuggingFace.
 - The toast window is transparent, always-on-top, skip-taskbar, and must not steal focus. `toast.rs` sets `WS_EX_NOACTIVATE` and restores the previous foreground window on Windows; on macOS it uses `set_focusable(false)` + `set_ignore_cursor_events(true)` + `set_visible_on_all_workspaces(true)`. Keep this behavior.
 - The main window close button hides to tray instead of exiting. Tray quit calls `app.exit(0)`.
+- PDF workspaces are frontend-only: `src/lib/pdf.ts` renders pages with pdfjs to PNG, sends base64 through `load_image_base64`, and recognizes **one page at a time**, so the 8-image `ImageStore` cap is never exceeded. Batches are always 10 pages in current order, merged as `--- 第 X 页 ---` blocks and copied to the clipboard.
+- macOS tray capture: `commands::capture_region` runs `/usr/sbin/screencapture -i -c` on a background thread, reads the clipboard image, shows/focuses the main window and emits `capture:ready`; `capture:cancelled` fires when the user presses Esc. macOS tray left-click triggers capture (tray-icon never emits `DoubleClick` on macOS); Windows left-click still shows the window.
+- macOS chrome: the base `tauri.conf.json` keeps `decorations:false`; the macOS overlay enables `decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`, and `TitleBar.tsx` hides the custom window buttons (`IS_MAC` + `.titlebar--macos`, 76px left padding) so the native traffic lights never overlap content.
 
 ### Worker protocol (example)
 
@@ -223,6 +226,8 @@ Expected results:
 13. **Screenshot scripts steal focus?** They run in one STA PowerShell process and use `PrintWindow` where possible. Do not reintroduce child `powershell.exe` consoles for SendKeys.
 14. **macOS bundle resolution**: a `.app` in `/Applications` runs from `Contents/Resources/sidecar` (bundled code+models) and does NOT need the checkout. Only the Python runtimes are external (`~/.scanscan/sidecar-venv`, TexTeller venv). If a renamed checkout still breaks, check the interpreter paths first; `SCANSCAN_HOME` is a last-resort override pointing at a directory that contains `sidecar/ocr_worker.py`.
 15. **Bundled resources are snapshots**: `Resources/sidecar/*.py` is copied at build time. Any change to `sidecar/` only reaches `/Applications/ScanScan.app` after a rebuild + reinstall.
+16. **pdfjs worker**: `src/lib/pdf.ts` imports `pdfjs-dist/build/pdf.worker.mjs?url`; keep that exact form so Vite emits the worker asset. Rendering needs a real DOM canvas, so PDF helpers must not run inside a Web Worker.
+17. **macOS screen recording**: `screencapture -i` needs the Screen Recording permission for `ScanScan.app`. When missing, capture returns non-zero and the app emits `capture:cancelled`; the user must enable it in System Settings → Privacy & Security → Screen Recording.
 
 ## 10. UI/UX rules
 
@@ -232,7 +237,8 @@ Expected results:
 - Keep all animations to opacity/transform/colour; the toast progress must remain exactly 3000 ms, including under `prefers-reduced-motion`.
 - Every interactive control needs a visible `:focus-visible` ring and an accessible name. Settings drawer closes on Esc/scrim.
 - Table cells are editable; preserve keyboard navigation (arrows/Enter/Tab handling in `ResultPane.tsx`).
-- macOS: the main window is borderless (`decorations: false`); keep the custom titlebar drag region and close/minimize buttons working.
+- macOS: the window now uses the native overlay titlebar with **top-left traffic lights**; the custom top-right window buttons are hidden on macOS (`IS_MAC`). Keep `data-tauri-drag-region` on the brand/drag spacer and the 76px left padding so traffic lights never overlap the brand or status chip.
+- Windows: keep the original borderless window and the custom top-right minimize/maximize/close buttons untouched.
 
 ## 11. Agent handoff workflow
 
@@ -266,5 +272,10 @@ This project follows the global multi-agent protocol:
 - [ ] UI screenshots in `screenshots/` reviewed for regressions.
 - [ ] macOS `.app` built, ad-hoc signed, installed in `/Applications`, and launches; `Contents/Resources/sidecar` exists and the app still works with the repo `sidecar/` renamed away.
 - [ ] README / File_Scan / this file updated for changed behavior.
+- [ ] PDF: open a multi-page PDF, run batch 1 (<=10 pages), verify the merged `--- 第 X 页 ---` text is auto-copied, then `继续识别` handles the next batch.
+- [ ] PDF: rotating/reordering inside the current batch switches the primary button to `重新识别当前 10 页`.
+- [ ] Mode switch keeps the loaded image/PDF and re-runs OCR in the new mode.
+- [ ] macOS: tray left-click starts a region capture, Esc emits `capture:cancelled`, and capture success auto-recognizes.
+- [ ] macOS: native traffic lights visible, custom window buttons hidden, `file Contents/MacOS/scanscan` reports arm64.
 - [ ] All changes committed locally with a Simplified Chinese commit message.
 - [ ] No runtime network dependency introduced; no secrets; no CJK temp paths.

@@ -1,56 +1,48 @@
-# CHANGED_FILES · 本轮改动清单（双仓库）
+# CHANGED_FILES · 本轮改动清单（PDF + 托盘截屏 + macOS 原生体验）
 
-> 基准：ScanScan `76795fe` → 本轮提交；TexTeller 非 Git 仓库，只做文件级清理与 README 更新。
+> 基准 `a24c982`。新增 3 个前端文件，修改 10 个文件；`src-tauri/tauri.conf.json`、`native_ocr.rs`、`Cargo.toml` 未改。
 
-## A. ScanScan `/Users/huzirui/Desktop/Code/ScanScan`
-
-### A.1 代码 / 配置（3 个文件）
-
-| 文件 | 类型 | 改动 |
-| --- | --- | --- |
-| `src-tauri/tauri.macos.conf.json` | 修改 | `bundle.resources`（map 形式）把 `../sidecar/{ocr_worker.py,formula_worker.py,requirements.txt,models}` 重映射到 `Resources/sidecar/...`；其余 bundle 配置不变 |
-| `src-tauri/src/lib.rs` | 修改 | `resolve_root()` 改为 `resolve_root(app)`：新增 `is_sidecar_root()`，在 macOS 上探测 `app.path().resource_dir()` 与 `resource_dir/_up_`；调用点改为 `resolve_root(app.handle())` |
-| `src-tauri/src/settings.rs` | 修改 | 新增 `ocr_python_default()`（Windows 保持原路径；非 Windows 依次尝试 `SCANSCAN_OCR_PYTHON`、`<root>/sidecar/.venv`、`~/.scanscan/sidecar-venv`）与 `tex_root_home_candidates()`（macOS 增加 `$HOME` 常见 TexTeller 布局） |
-
-### A.2 文档（7 个文件）
-
-| 文件 | 类型 | 改动 |
-| --- | --- | --- |
-| `README.md` | 修改 | 目录结构、macOS 构建产物说明（含 `bundle.resources` 与 `Resources/sidecar` 布局）、已知限制（sidecar 已打包但运行时仍外部）、故障排查（解释器查找顺序、仓库移动后的处理） |
-| `AGENTS.md` | 修改 | 仓库布局、macOS 构建与解析链、外部运行时说明、TexTeller 候选路径、坑位 14/15（bundle 快照语义）、完成定义新增独立运行项 |
-| `File_Scan.md` | 修改 | 验证快照新增资源打包与独立运行结论；路径表补 `Resources/sidecar` 与外部 venv；叠加配置说明；打包 TODO 更新；变更记录 |
-| `docs/DESIGN.md` | 修改 | 仓库布局注释；新增 §9.1「macOS self-contained bundle」说明资源映射与外部运行时边界 |
-| `docs/handoff/HANDOFF_SUMMARY.md` | 重写 | 双仓库本轮目标、结论表、实现要点、验证证据、限制、回滚 |
-| `docs/handoff/CHANGED_FILES.md` | 重写 | 本文件 |
-| `docs/handoff/Next_Step.md` | 重写 | 更新后续优先级（打包项收尾，签名/CI 提前） |
-
-### A.3 明确未改动（Windows 契约）
+## 1. 新增
 
 | 文件 | 说明 |
 | --- | --- |
-| `src-tauri/tauri.conf.json` | 逐字节未改，`bundle.active` 仍为 `false` |
-| `src-tauri/src/native_ocr.rs` / `native_ocr_stub.rs` | 未改 |
-| `src-tauri/Cargo.toml` / `Cargo.lock` | 未改，未新增依赖 |
-| 所有 `#[cfg(windows)]` 分支 | Win32 调用、常量、顺序保持不变；Windows 的 OCR/TexTeller 默认路径保持 |
+| `src/lib/pdf.ts` | pdfjs 加载、页面渲染 PNG/base64、`--- 第 X 页 ---` 合并 |
+| `src/components/PdfWorkspace.tsx` | PDF 缩略图网格（页码、批次高亮、拖拽重排、单页旋转、状态） |
+| `src/styles/pdf.css` | PDF 工作区样式（仅使用 tokens 变量） |
 
-### A.4 仓库外产物（不纳入版本控制）
+## 2. 修改
 
-| 产物 | 路径 | 说明 |
-| --- | --- | --- |
-| 已安装应用 | `/Applications/ScanScan.app` | 14.4 MB，ad-hoc 签名，含 `Contents/Resources/sidecar` |
-| 构建产物 | `/tmp/scanscan-target/release/bundle/macos/ScanScan.app` | 仓库外构建目录 |
-| 外部 OCR 解释器 | `~/.scanscan/sidecar-venv` | 231 MB，`sidecar/.venv` 的副本，供 `.app` 独立运行 |
+| 文件 | 改动 |
+| --- | --- |
+| `package.json` / `package-lock.json` | 新增依赖 `pdfjs-dist@6.5.438` |
+| `src/App.tsx` | PDF 批次状态机、逐页识别与合并复制、就地模式切换、`capture:ready/cancelled/failed` 事件、打开文件改走 `pick_file_path` |
+| `src/api.ts` | 新增 `pickFile` / `readFileBase64` / `loadImageBase64` / `quitApp` |
+| `src/types.ts` | 新增 `PdfSource` / `PdfBatchPhase` |
+| `src/components/ResultPane.tsx` | 主按钮支持 `primaryLabel` / `onPrimary` / `primaryDisabled` |
+| `src/components/TitleBar.tsx` | macOS 隐藏自定义窗口按钮、`.titlebar--macos`、禁用双击最大化 |
+| `src/styles/app.css` | macOS 标题栏左内边距、控件 `user-select:none`、`pane-header` 允许换行避免长按钮溢出 |
+| `src-tauri/src/lib.rs` | 托盘「区域截屏识别」菜单项、macOS 左键截屏、`#[cfg(target_os="macos")]` 原生 App/编辑/窗口菜单、注册 3 个新命令 |
+| `src-tauri/src/commands.rs` | `read_file_base64` / `load_image_base64` / `pick_file_path` / `capture_region` |
+| `src-tauri/tauri.macos.conf.json` | `app.windows` 覆盖（原生红绿灯 + hiddenTitle；toast 不变），保留 `bundle.resources` |
 
-## B. TexTeller `/Users/huzirui/Desktop/Code/Python/TexTeller`（非 Git 仓库）
+## 3. 文档
 
-| 路径 | 类型 | 说明 |
-| --- | --- | --- |
-| `texteller-launch.log` | 删除 | 32 MB 历史 Streamlit 日志（含 7,750 条 PermissionError） |
-| `.DS_Store` | 删除 | 8 KB macOS 目录元数据 |
-| `__pycache__/`（12 个目录，324 KB） | 删除 | `tests/` 与 `texteller/` 下的字节码缓存 |
-| `README.md` | 修改 | 新增「🧹 本地维护说明（简体中文）」：清理后目录布局、终端离线推理、CLI、Web UI 启停、与 ScanScan 的关系、维护约定 |
-| `.venv/` | **未改动** | 1,648,704 KB，CPython 3.14.10 + torch 2.14.0 + texteller 1.0.2 |
-| `~/.cache/huggingface/...` | **未触碰** | 1.1 GB 模型权重 |
-| `texteller/ assets/ examples/ tests/ docs/ pyproject.toml` | 未改动 | 核心源码、文档与示例 |
+| 文件 | 改动 |
+| --- | --- |
+| `README.md` | 功能新增 PDF/托盘截屏、目录结构、PDF 使用流程、快捷键（⌘W/⌘Q）、已知限制、故障排查 |
+| `AGENTS.md` | 运行时不变式（PDF 批次/截屏事件/macOS chrome）、坑位 16/17、UI 规则、完成定义新增 5 项 |
+| `File_Scan.md` | 验证快照新增 8 行、文件清单新增 3 个前端文件、变更记录 |
+| `docs/DESIGN.md` | 新增 §6.1 PDF 工作区、§6.2 托盘截屏与原生 chrome |
+| `docs/handoff/*` | 三份中文交接文档重写 |
 
-> TexTeller 目录无 `.git`，因此没有 `.gitignore`/提交动作；如需纳入版本控制，建议先 `git init` 并忽略 `.venv/`、`__pycache__/`、`*.log`。
+## 4. 明确未改动（Windows 契约）
+
+`src-tauri/tauri.conf.json`（`decorations:false` 等原样）、`src-tauri/src/native_ocr.rs`、`src-tauri/Cargo.toml`、所有既有 `#[cfg(windows)]` 分支与 Windows 默认路径。
+
+## 5. 产物
+
+| 产物 | 路径 |
+| --- | --- |
+| 已安装应用 | `/Applications/ScanScan.app`（14.97 MiB，ad-hoc 签名，arm64，含 `Contents/Resources/sidecar`） |
+| 构建产物 | `/tmp/scanscan-target/release/bundle/macos/ScanScan.app` |
+| 测试 PDF（临时） | `/tmp/scanscan-test.pdf`（12 页，sips + pypdf 生成，未入库） |

@@ -104,6 +104,12 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
     let ocr = MenuItem::with_id(app, "ocr", "识别剪贴板图片", true, None::<&str>)?;
     let separator = PredefinedMenuItem::separator(app)?;
     let quit = MenuItem::with_id(app, "quit", "退出", true, None::<&str>)?;
+    #[cfg(target_os = "macos")]
+    let menu = {
+        let capture = MenuItem::with_id(app, "capture", "区域截屏识别", true, None::<&str>)?;
+        Menu::with_items(app, &[&capture, &show, &ocr, &separator, &quit])?
+    };
+    #[cfg(not(target_os = "macos"))]
     let menu = Menu::with_items(app, &[&show, &ocr, &separator, &quit])?;
 
     TrayIconBuilder::new()
@@ -112,22 +118,62 @@ fn setup_tray(app: &mut tauri::App) -> tauri::Result<()> {
         .menu(&menu)
         .show_menu_on_left_click(false)
         .on_menu_event(|app, event| match event.id.as_ref() {
+            #[cfg(target_os = "macos")]
+            "capture" => commands::capture_region(app.clone()),
             "show" => show_main(app),
             "ocr" => commands::hotkey_clipboard_ocr(app.clone()),
             "quit" => app.exit(0),
             _ => {}
         })
-        .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click {
+        .on_tray_icon_event(|tray, event| match event {
+            TrayIconEvent::Click {
                 button: MouseButton::Left,
                 button_state: MouseButtonState::Up,
                 ..
-            } = event
-            {
+            } => {
+                #[cfg(target_os = "macos")]
+                commands::capture_region(tray.app_handle().clone());
+                #[cfg(not(target_os = "macos"))]
                 show_main(tray.app_handle());
             }
+            _ => {}
         })
         .build(app)?;
+    Ok(())
+}
+
+#[cfg(target_os = "macos")]
+fn setup_app_menu(app: &mut tauri::App) -> tauri::Result<()> {
+    use tauri::menu::{MenuBuilder, PredefinedMenuItem, SubmenuBuilder};
+
+    let application = SubmenuBuilder::new(app, "ScanScan")
+        .item(&PredefinedMenuItem::about(
+            app,
+            Some("关于 ScanScan"),
+            None,
+        )?)
+        .separator()
+        .hide()
+        .hide_others()
+        .separator()
+        .quit()
+        .build()?;
+    let edit = SubmenuBuilder::new(app, "编辑")
+        .undo_with_text("撤销")
+        .redo_with_text("重做")
+        .cut_with_text("剪切")
+        .copy_with_text("复制")
+        .paste_with_text("粘贴")
+        .select_all_with_text("全选")
+        .build()?;
+    let window = SubmenuBuilder::new(app, "窗口")
+        .minimize_with_text("最小化")
+        .fullscreen_with_text("全屏")
+        .build()?;
+    let menu = MenuBuilder::new(app)
+        .items(&[&application, &edit, &window])
+        .build()?;
+    app.set_menu(menu)?;
     Ok(())
 }
 
@@ -239,6 +285,12 @@ pub fn run() {
             if let Err(error) = setup_tray(app) {
                 eprintln!("tray setup failed: {error}");
             }
+            #[cfg(target_os = "macos")]
+            {
+                if let Err(error) = setup_app_menu(app) {
+                    eprintln!("app menu setup failed: {error}");
+                }
+            }
 
             let shortcut = Shortcut::new(Some(Modifiers::ALT | Modifiers::SHIFT), Code::KeyO);
             if let Err(error) = app.global_shortcut().register(shortcut) {
@@ -271,6 +323,9 @@ pub fn run() {
             commands::load_clipboard_image,
             commands::pick_image,
             commands::load_image_path,
+            commands::read_file_base64,
+            commands::load_image_base64,
+            commands::pick_file_path,
             commands::recognize_text,
             commands::recognize_formula,
             commands::recognize_table,

@@ -1,3 +1,6 @@
+button, .mode-tab, .titlebar, .rail-item, .settings-section h3 { -webkit-user-select: none; user-select: none; }
+.result-text, .formula-source, .table-cell, input, textarea { -webkit-user-select: text; user-select: text; }
+
 /* ------------------------------------------------------------------ */
 /* Shell, title bar, rail                                              */
 /* ------------------------------------------------------------------ */
@@ -15,6 +18,10 @@
   align-items: center;
   background: var(--bg-0);
   user-select: none;
+}
+
+.titlebar--macos {
+  padding-left: 76px;
 }
 
 .titlebar-brand {
@@ -180,12 +187,13 @@
 }
 
 .pane-header {
-  height: 48px;
-  flex: 0 0 48px;
+  min-height: 48px;
+  flex: 0 0 auto;
   display: flex;
+  flex-wrap: wrap;
   align-items: center;
-  gap: 10px;
-  padding: 0 14px;
+  gap: 8px 10px;
+  padding: 6px 14px;
   border-bottom: 1px solid var(--border);
 }
 
@@ -194,6 +202,8 @@
   line-height: 24px;
   font-weight: 600;
   color: var(--text-1);
+  flex: 0 0 auto;
+  white-space: nowrap;
 }
 
 .pane-header-actions {
@@ -201,6 +211,17 @@
   display: flex;
   align-items: center;
   gap: 6px;
+  min-width: 0;
+  flex-wrap: nowrap;
+}
+
+.pane-header .btn {
+  white-space: nowrap;
+  flex-shrink: 0;
+}
+
+.pane-header .badge {
+  flex-shrink: 0;
 }
 
 .dims {

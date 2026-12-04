@@ -2,6 +2,9 @@ export type Mode = "text" | "formula" | "table";
 export type Theme = "dark" | "light" | "system";
 export type TextEngine = "native" | "rapid";
 
+export type PdfSource = { path: string; name: string };
+export type PdfBatchPhase = "initial" | "dirty" | "batch-done" | "all-done";
+
 export interface Settings {
   autoCopy: boolean;
   textEngine: TextEngine;
