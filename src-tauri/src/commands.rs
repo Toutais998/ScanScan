@@ -89,34 +89,46 @@ pub async fn load_image_path(app: AppHandle, path: String) -> Result<ImagePayloa
 }
 
 #[tauri::command]
-pub fn read_file_base64(path: String) -> Result<String, String> {
-    let meta = std::fs::metadata(&path).map_err(|e| format!("读取文件失败: {e}"))?;
-    if meta.len() > 200 * 1024 * 1024 {
-        return Err("文件过大（上限 200 MB）".to_string());
-    }
-    let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
-    Ok(STANDARD.encode(bytes))
+pub async fn read_file_base64(path: String) -> Result<String, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let meta = std::fs::metadata(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+        if meta.len() > 200 * 1024 * 1024 {
+            return Err("文件过大（上限 200 MB）".to_string());
+        }
+        let bytes = std::fs::read(&path).map_err(|e| format!("读取文件失败: {e}"))?;
+        Ok(STANDARD.encode(bytes))
+    })
+    .await
+    .map_err(|e| format!("读取文件任务失败: {e}"))?
 }
 
 #[tauri::command]
-pub fn load_image_base64(app: AppHandle, data: String) -> Result<ImagePayload, String> {
-    let bytes = STANDARD
-        .decode(data.as_bytes())
-        .map_err(|e| format!("图片解码失败: {e}"))?;
-    let state = app.state::<AppState>();
-    state.images.insert_bytes(&bytes)
+pub async fn load_image_base64(app: AppHandle, data: String) -> Result<ImagePayload, String> {
+    tauri::async_runtime::spawn_blocking(move || {
+        let bytes = STANDARD
+            .decode(data.as_bytes())
+            .map_err(|e| format!("图片解码失败: {e}"))?;
+        let state = app.state::<AppState>();
+        state.images.insert_bytes(&bytes)
+    })
+    .await
+    .map_err(|e| format!("图片解码任务失败: {e}"))?
 }
 
 #[tauri::command]
-pub fn pick_file_path() -> Result<Option<String>, String> {
-    Ok(rfd::FileDialog::new()
-        .set_title("选择图片或 PDF")
-        .add_filter(
-            "图片或 PDF",
-            &["png", "jpg", "jpeg", "webp", "bmp", "gif", "pdf"],
-        )
-        .pick_file()
-        .map(|path| path.to_string_lossy().to_string()))
+pub async fn pick_file_path() -> Result<Option<String>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择图片或 PDF")
+            .add_filter(
+                "图片或 PDF",
+                &["png", "jpg", "jpeg", "webp", "bmp", "gif", "pdf"],
+            )
+            .pick_file()
+    })
+    .await
+    .map_err(|e| format!("打开文件选择器失败: {e}"))?;
+    Ok(picked.map(|path| path.to_string_lossy().to_string()))
 }
 
 #[cfg(target_os = "macos")]

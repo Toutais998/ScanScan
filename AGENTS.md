@@ -143,6 +143,7 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
   - `Build-ScanScan.ps1` — locates MSVC/vcvars and builds release/debug; never touches shortcuts.
   - `Install-ScanScan.ps1` — preserves an existing desktop shortcut by default (hash must not change) and creates the Chinese Start Menu shortcut only if absent. `-RepairDesktopShortcut` is the only opt-in way to rebuild the desktop shortcut.
   - `Test-ScanScan.ps1` — verifies the exe, shortcuts, WebView2, sidecar/model paths, no deleted tracked files, darwin optional deps still present, and optional single-instance behavior.
+  - `Test-PdfFlow.ps1` — drives the Windows PDF picker/workspace, runs a 3-page batch, and asserts the merged `--- 第 X 页 ---` clipboard text.
 - Single-instance launch is enabled via `tauri-plugin-single-instance`; a second launch focuses the existing window instead of starting another tray + Python workers.
 - Windows metadata/NSIS localization lives in `tauri.conf.json` (`publisher`, `copyright`, Chinese `shortDescription`/`longDescription`, `bundle.windows.nsis.languages = ["SimpChinese"]`). `bundle.active` stays `false`; do not enable an installer without bundling/pointing to the Python sidecar and TexTeller dependencies.
 - Cross-platform preservation rule: never delete macOS/Linux files, platform-conditional configuration, or `package-lock.json` darwin optional dependencies while doing Windows work. `Test-ScanScan.ps1` checks that no tracked files are deleted and that darwin references remain.
@@ -159,7 +160,7 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 - The toast window is transparent, always-on-top, skip-taskbar, and must not steal focus. `toast.rs` sets `WS_EX_NOACTIVATE` and restores the previous foreground window on Windows; on macOS it uses `set_focusable(false)` + `set_ignore_cursor_events(true)` + `set_visible_on_all_workspaces(true)`. Keep this behavior.
 - The main window close button hides to tray instead of exiting. Tray quit calls `app.exit(0)`.
 - Single-instance is enforced by `tauri-plugin-single-instance`: the second launch calls `show_main` and exits, so there is only ever one tray icon and one pair of Python workers.
-- PDF workspaces are frontend-only: `src/lib/pdf.ts` renders pages with pdfjs to PNG, sends base64 through `load_image_base64`, and recognizes **one page at a time**, so the 8-image `ImageStore` cap is never exceeded. Batches are always 10 pages in current order, merged as `--- 第 X 页 ---` blocks and copied to the clipboard.
+- PDF workspaces are frontend-only: `src/lib/pdf.ts` renders pages with pdfjs to PNG, sends base64 through `load_image_base64`, and recognizes **one page at a time**, so the 8-image `ImageStore` cap is never exceeded. Batches are always 10 pages in current order, merged as `--- 第 X 页 ---` blocks and copied to the clipboard. On Windows the PDF bridge commands (`read_file_base64`, `load_image_base64`, `pick_file_path`) run on the blocking thread pool so a 10-page batch does not block the WebView UI.
 - macOS tray capture: `commands::capture_region` runs `/usr/sbin/screencapture -i -c` on a background thread, reads the clipboard image, shows/focuses the main window and emits `capture:ready`; `capture:cancelled` fires when the user presses Esc. macOS tray left-click triggers capture (tray-icon never emits `DoubleClick` on macOS); Windows left-click still shows the window.
 - macOS chrome: the base `tauri.conf.json` keeps `decorations:false`; the macOS overlay enables `decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`, and `TitleBar.tsx` hides the custom window buttons (`IS_MAC` + `.titlebar--macos`, 76px left padding) so the native traffic lights never overlap content.
 
@@ -204,6 +205,9 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_smoke.ps1
 
 # UI screenshots: text, formula, table, settings (drives the real window)
 pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_modes.ps1
+
+# Windows PDF: native picker -> pdfjs workspace -> 3-page batch -> merged clipboard
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Test-PdfFlow.ps1
 ```
 
 ### macOS
@@ -222,7 +226,7 @@ Expected results:
 - `test_workers.py` prints `ok: true` for text, table, and formula; table rows must match the 4×5 sample.
 - macOS worker smoke: `ready` with `text/table: true`, then a `text` result containing 星野/采购/验收 and a 4×5 `table` grid.
 - `e2e_smoke.ps1` must end with `E2E RESULT: PASS`; clipboard text must contain 星野/采购/验收.
-- PDF: open `assets/samples/sample_multipage.pdf` (3 pages) in the app, confirm the thumbnail workspace, batch recognition, and the merged `--- 第 X 页 ---` clipboard text.
+- `Test-PdfFlow.ps1` must print `PDF FLOW RESULT: PASS`; clipboard must contain `--- 第 1 页 ---` … `--- 第 3 页 ---`; screenshots `ui-pdf-workspace-windows.png` and `ui-pdf-batch-windows.png` evidence the Windows PDF workspace/batch.
 - UI screenshots are written to `screenshots/`. Review them after any visual change.
 
 ## 9. Known pitfalls
@@ -287,6 +291,7 @@ This project follows the global multi-agent protocol:
 - [ ] macOS formula worker reaches `ready` with `device=mps` and returns correct LaTeX for `assets/samples/formula.png` in <= 15 s.
 - [ ] `e2e_smoke.ps1` ends with `E2E RESULT: PASS` (hotkey + clipboard + toast).
 - [ ] Windows: launching the exe twice keeps one instance and focuses the existing window.
+- [ ] Windows PDF: native picker opens `sample_multipage.pdf`, batch completes all 3 pages, merged page-marked text is auto-copied.
 - [ ] UI screenshots in `screenshots/` reviewed for regressions.
 - [ ] macOS `.app` built, ad-hoc signed, installed in `/Applications`, and launches; `Contents/Resources/sidecar` exists and the app still works with the repo `sidecar/` renamed away.
 - [ ] README / File_Scan / this file updated for changed behavior.

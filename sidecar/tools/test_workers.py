@@ -17,6 +17,10 @@ def run_worker(name, python, script, requests, wait_ready=240):
     env["SCANSCAN_DEBUG"] = "1"
     env.setdefault("HF_HUB_OFFLINE", "1")
     env.setdefault("TRANSFORMERS_OFFLINE", "1")
+    if os.name == "nt" and not env.get("SCANSCAN_TEXTELLER_MODEL"):
+        bundled_model = ROOT.parent.parent / "Python" / "TexTeller" / "hf_texteller"
+        if bundled_model.is_dir():
+            env["SCANSCAN_TEXTELLER_MODEL"] = str(bundled_model)
     p = subprocess.Popen([python, str(script)], stdin=subprocess.PIPE, stdout=subprocess.PIPE,
                          stderr=subprocess.DEVNULL, text=True, encoding="utf-8", env=env)
     print(f"--- {name} pid={p.pid} ---", flush=True)

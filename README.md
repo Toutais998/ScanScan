@@ -67,6 +67,10 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 | ---------------------------------------- | ------------------------------------ |
 | ![表格](screenshots/ui-table-result.png) | ![设置](screenshots/ui-settings.png) |
 
+| Windows PDF 工作区 | Windows PDF 批次结果 |
+| --- | --- |
+| ![Windows PDF 工作区](screenshots/ui-pdf-workspace-windows.png) | ![Windows PDF 批次结果](screenshots/ui-pdf-batch-windows.png) |
+
 ![3 秒复制提示](screenshots/ui-toast.png)
 
 ## 技术架构
@@ -242,6 +246,8 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Build-ScanScan.ps1
 pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Install-ScanScan.ps1
 # 3) 校验 exe、快捷方式、WebView2、sidecar/模型与跨平台内容
 pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Test-ScanScan.ps1
+# 4) 验证 Windows PDF 打开、批次识别与合并复制
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Test-PdfFlow.ps1
 ```
 
 产物：`src-tauri\target\release\scanscan.exe`。当前 `bundle.active=false`，只生成可执行文件，不生成 MSI/NSIS 安装包；NSIS 简体中文语言配置已预置，待打包 sidecar 与 TexTeller 后再启用。

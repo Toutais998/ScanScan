@@ -31,9 +31,11 @@
 - 现状：HTML5 DnD 无法被自动化脚本可靠模拟。
 - 建议：补充键盘重排（如 ⌥↑/⌥↓ 移动选中页），既提升可达性也便于回归测试。
 
-### 6. Windows 实机回归
+### 6. Windows 实机回归（已完成 2026-12-04）
 
-- Windows 侧仍以「配置文件逐字节未改 + 只读审计」保证；建议在 Windows 上跑 `e2e_smoke.ps1`、`e2e_modes.ps1` 与一次 PDF 流程。
+- Windows release 已重新构建（MSVC x64，6.85 MB）；`e2e_smoke.ps1` 热键链路 PASS；`scripts/windows/Test-ScanScan.ps1 -CheckSingleInstance` 全部 PASS；`scripts/windows/Test-PdfFlow.ps1` 打开 3 页 PDF、批次识别并合并复制 PASS。
+- Windows 侧额外把 `read_file_base64` / `load_image_base64` / `pick_file_path` 改为 blocking-pool async，避免 PDF 批次阻塞 WebView；`test_workers.py` 在 Windows 下自动传入 `SCANSCAN_TEXTELLER_MODEL`。
+- 仍未覆盖：Windows 125%/150% DPI、副屏 Toast 与干净机器离线启动。
 
 ## P2 · 长期演进
 

@@ -3,7 +3,7 @@
 > 生成时间：2026-12-02 18:55（Asia/Shanghai）
 > 用途：给后续维护者/Agent 一份“仓库里有什么、怎么验证、哪些还没验证”的单页索引。
 >
-> 最近更新：2026-12-04（macOS TexTeller 公式识别集成 + `.app` 重建）。
+> 最近更新：2026-12-04（拉取 macOS/PDF 合并，完成 Windows 实机构建、PDF 批次与单实例/快捷方式回归）。
 
 ## 1. 项目定位
 
@@ -19,7 +19,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | Python worker 冒烟 | `sidecar\.venv\Scripts\python.exe sidecar\tools\test_workers.py` | ✅ text/table/formula 均 `ok:true` |
 | 全局热键端到端 | `scripts\e2e_smoke.ps1`（debug 与 release 各一次） | ✅ PASS（剪贴板图片 → OCR → 复制 → Toast；release 902 ms） |
 | 三模式 UI + 截图 | `scripts\e2e_modes.ps1` | ✅ 文本 91 字/5 行，表格 5×4、公式 GPU |
-| Release 构建 | `npm run tauri build`（vcvars64） | ✅ 生成 `src-tauri\target\release\scanscan.exe`（约 6.3 MB，已 strip） |
+| Release 构建 | `scripts\windows\Build-ScanScan.ps1`（vcvars64） | ✅ 生成 `src-tauri\target\release\scanscan.exe`（6.85 MB，已 strip） |
 | 冷启动/显示 | 双击 release exe | ✅ 窗口正常，无控制台窗口，托盘/热键可用 |
 | TXT / XLSX 内容 | `cargo test --lib export` | ✅ TXT 分隔符正确；XLSX 为合法 ZIP 容器 |
 | **macOS** 前端构建 | `npm run build`（macOS 27.2.1 arm64） | ✅ 通过（tsc + Vite 8） |
@@ -38,10 +38,16 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | **macOS** 公式 worker 冒烟 | `formula_worker.py`（TexTeller Py3.14 + torch 2.14） | ✅ `ready` device=mps（init 10.4 s）、LaTeX 正确（5.6 s） |
 | **macOS** 公式离线默认模型 | `SCANSCAN_TEXTELLER_MODEL` 置空 | ✅ `load_model(None)` 从 HF 缓存加载，全程离线 |
 | **macOS** 缺 TexTeller 降级 | 解释器缺失 | ✅ 公式状态 `unavailable`，标题栏不误报「服务异常」 |
+| **Windows** 合并后构建 | `scripts/windows/Build-ScanScan.ps1` | ✅ MSVC x64 release 6.85 MB，pdfjs worker 打入前端 |
+| **Windows** 单实例/快捷方式 | `Test-ScanScan.ps1 -CheckSingleInstance` | ✅ 全部 PASS；`scanscan.lnk` 哈希/目标不变；二次启动仅 1 进程 |
+| **Windows** PDF 批次 | `scripts/windows/Test-PdfFlow.ps1` | ✅ 打开 3 页 PDF；654/577/425 ms；剪贴板含 `--- 第 1–3 页 ---` 合并文本 |
+| **Windows** 公式 worker | `test_workers.py`（自动补 `SCANSCAN_TEXTELLER_MODEL`） | ✅ CUDA ready 7.1 s，LaTeX 1.9 s |
+| **Windows** 热键 E2E | `scripts/e2e_smoke.ps1 -Exe ...release...` | ✅ PASS（剪贴板图片 → OCR → 自动复制 → Toast） |
+| **Windows** 原生 OCR | `cargo test --lib native_ocr` | ✅ PASS |
 
-**已验证的环境**：Ryzen 7 5800X / RTX 3070 8 GB / Windows 11 / WebView2 158 / Rust 1.98 MSVC / Node 24 / Python 3.13 sidecar / TexTeller Py3.13 + torch cu126。
+**已验证的环境**：Windows 11（Ryzen 7 5800X / RTX 3070 8 GB / WebView2 158 / Rust 1.98 MSVC / Node 24 / Python 3.13 sidecar / TexTeller Py3.13 + torch cu126）；macOS 27.2.1 arm64（Apple Silicon / Py3.13 sidecar / TexTeller MPS，详见 macOS 行）。
 
-**未覆盖/未自动化的验证**：worker 超时/崩溃注入、并发识别中换图、剪贴板竞争、设置持久化重启、125%/150% DPI、副屏 Toast、干净机器离线启动、安装包。详见 `docs/reviews/ARCH_REVIEW.md` §4。
+**未覆盖/未自动化的验证**：Windows 真实鼠标拖放 PDF（文件选择/批次路径已验证，拖放复用同一 `openPath`）、worker 超时/崩溃注入、并发识别中换图、剪贴板竞争、设置持久化重启、125%/150% DPI、副屏 Toast、干净机器离线启动、安装包。详见 `docs/reviews/ARCH_REVIEW.md` §4。
 
 ## 3. 关键运行路径
 
@@ -152,8 +158,9 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | `scripts/windows/Build-ScanScan.ps1` | 自动定位 MSVC/vcvars 并构建 release/debug，不修改快捷方式 |
 | `scripts/windows/Install-ScanScan.ps1` | 保留现有桌面快捷方式，按需创建中文开始菜单快捷方式 |
 | `scripts/windows/Test-ScanScan.ps1` | 校验 exe、快捷方式、WebView2、sidecar/模型、跨平台内容与单实例 |
+| `scripts/windows/Test-PdfFlow.ps1` | Windows PDF 原生选择 → pdfjs 工作区 → 3 页批次 → 合并剪贴板断言 |
 | `scripts/set_clipboard_image.ps1`、`send_hotkey.ps1`、`send_keys.ps1` | E2E 辅助脚本（STA 剪贴板/按键） |
-| `screenshots/*` | 真实 UI 截图与热键识别结果 |
+| `screenshots/*` | 真实 UI 截图与热键识别结果；新增 `ui-pdf-workspace-windows.png`、`ui-pdf-batch-windows.png` |
 
 ## 5. 设计与实现要点
 
@@ -163,7 +170,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 - **公式**：TexTeller 常驻 worker，首次加载约 7–10 s，之后约 2 s/张（RTX 3070）。
 - **生命周期保护**：worker 启动/调用均带超时看门狗（超时 `taskkill /T /F` 整棵进程树）；重启/设置路径变更走后台线程；热键单飞；剪贴板序列号变化时跳过自动复制。
 - **单实例**：`tauri-plugin-single-instance` 在二次启动时聚焦已有窗口，避免重复托盘与重复 Python worker。
-- **PDF**：pdfjs 在前端按页渲染 → base64 经 `load_image_base64` 入 ImageStore，逐页识别、10 页一批、按当前页序合并；后端不引入 PyMuPDF。
+- **PDF**：pdfjs 在前端按页渲染 → base64 经 `load_image_base64` 入 ImageStore，逐页识别、10 页一批、按当前页序合并；后端不引入 PyMuPDF。Windows 下 `read_file_base64` / `load_image_base64` / `pick_file_path` 已改为 blocking-pool async，避免批次阻塞 WebView。
 - **安全/离线**：运行时无网络请求；报告/模型本地；生产 CSP 不含 Vite dev 源（`devCsp` 单独配置）。
 
 ## 6. 协作记录
@@ -191,7 +198,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 
 1. **打包分发**：Windows 侧 `bundle.active=false`，sidecar/模型/TexTeller 未随 exe 打包；`bundle.resources` + portable Python 是 Windows 侧的首要工作。macOS 侧已把 sidecar 代码与模型打进 `Contents/Resources/sidecar`，checkout 改名后仍可运行；剩余外部依赖为 `~/.scanscan/sidecar-venv` 与 TexTeller/HF 缓存。
 2. **深度验收**：worker 卡死超时、并发换图/连按热键、设置持久化、125%/150% DPI、副屏 Toast、干净机器离线启动尚未自动化。
-3. **单实例**：已由 `tauri-plugin-single-instance` 解决；仍需在 Windows 实机回归一次二次启动聚焦。
+3. **单实例**：已由 `tauri-plugin-single-instance` 解决；Windows 实机已验证二次启动只保留 1 个进程并聚焦主窗。
 4. **窗口位置/大小持久化**：未引入 `tauri-plugin-window-state`。
 5. **图片仓库淘汰**：8 张上限按 HashMap 任意淘汰（可能淘汰当前图）；建议 LRU/提高上限。
 6. **设置保存竞态**：逐键保存、响应 last-write-wins；建议 debounce + revision CAS。
@@ -205,9 +212,11 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 npm install
 pwsh -ExecutionPolicy Bypass -File .\sidecar\setup_sidecar.ps1
 
-# 构建（需要 MSVC 环境）
-$bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
-cmd /c "call `"$bat`" >nul 2>&1 && npm run tauri build"
+# 构建（Windows 本地化脚本自动定位 MSVC）
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Build-ScanScan.ps1
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Install-ScanScan.ps1
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Test-ScanScan.ps1 -CheckSingleInstance
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Test-PdfFlow.ps1
 
 # 测试
 & sidecar\.venv\Scripts\python.exe sidecar\tools\test_workers.py
@@ -230,6 +239,7 @@ codesign --force --deep --sign - /tmp/scanscan-target/release/bundle/macos/ScanS
 
 ## 9. 变更记录
 
+- 2026-12-04（六）：Windows 本地化回归。重新拉取并核对 `origin/master`/`master`（`96717f5`）；Windows MSVC 构建通过（release 6.85 MB）；`Test-ScanScan.ps1 -CheckSingleInstance` 全 PASS；新增 `scripts/windows/Test-PdfFlow.ps1` 并验证 3 页 PDF 批次/合并复制 PASS；`test_workers.py` 在 Windows 下自动补 TexTeller 本地模型路径；`read_file_base64` / `load_image_base64` / `pick_file_path` 改为 blocking-pool async，避免 PDF 批次阻塞 WebView；保留桌面快捷方式哈希与全部 Mac 内容。
 - 2026-12-04（五）：合并 `origin/master`（Windows 本地化 + PDF 分支）。PDF 统一保留本地 pdfjs 批量方案，移除云端 PyMuPDF 分支（`pdf_info`/`pdf_page` worker 操作、`pick_input`/`load_input_path`/`load_pdf_page` 命令、`pymupdf` 依赖、`test_pdf_worker.py`、`e2e_pdf.ps1` 与旧 PDF 截图）；吸收单实例插件、`scripts/windows/` 构建/安装/测试脚本、NSIS 简中元数据、`Cargo.lock` 与 `sample_multipage.pdf`。
 - 2026-12-04（四）：PDF 多页批量识别 + macOS 托盘区域截屏 + 就地模式切换 + 原生标题栏。新增 `src/lib/pdf.ts`、`src/components/PdfWorkspace.tsx`、`src/styles/pdf.css`；Rust 新增 `read_file_base64` / `load_image_base64` / `pick_file_path` 命令与 `capture_region`（`screencapture -i -c`）、macOS 原生 App/编辑/窗口菜单、托盘「区域截屏识别」；macOS 叠加配置开启原生红绿灯（`decorations:true` + `titleBarStyle:Overlay` + `hiddenTitle:true`），前端按平台隐藏自定义窗口按钮。
 - 2026-12-04（三）：macOS `.app` 自包含打包。`tauri.macos.conf.json` 增加 map 形式 `bundle.resources`，把 `sidecar` 脚本与 `slanet-plus.onnx` 写入 `Contents/Resources/sidecar`；`resolve_root()` 增加 `resource_dir` / `_up_` 探测；新增外部解释器回退 `~/.scanscan/sidecar-venv`（`SCANSCAN_OCR_PYTHON` 可覆盖）；TexTeller 候选增加 `$HOME` 常见布局。以「仓库 `sidecar` 改名」方式验证文本/表格/公式三模式全部 PASS。同时清理 TexTeller 仓库 32 MB 日志与全部 `__pycache__`。
