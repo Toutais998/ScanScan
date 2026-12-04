@@ -109,17 +109,17 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 
 | 文件 | 行数 | 作用 |
 | --- | --- | --- |
-| `src/lib.rs` | 259 | Tauri builder、AppState、托盘、全局热键、窗口关闭、诊断 |
-| `src/commands.rs` | 532 | invoke 命令、识别编排、自动复制、剪贴板序列号保护、热键单飞 |
-| `src/workers.rs` | 455 | Python worker 生命周期、JSONL、启动/调用超时、临时图片、重启 |
+| `src/lib.rs` | 362 | Tauri builder、AppState、单实例插件、托盘、全局热键、窗口关闭、诊断 |
+| `src/commands.rs` | 602 | invoke 命令、识别编排、PDF 文件读取、自动复制、剪贴板序列号保护、热键单飞 |
+| `src/workers.rs` | 481 | Python worker 生命周期、JSONL、启动/调用超时、临时图片、重启 |
 | `src/native_ocr.rs` | 162 | Windows.Media.Ocr（BGRA、zh 优先、标点/空格归一化）**仅 Windows** |
 | `src/native_ocr_stub.rs` | 13 | 非 Windows 占位实现：同名 API，始终 `Err`，由 RapidOCR 兜底 |
 | `src/images.rs` | 109 | 剪贴板/文件图片、PNG + 预览 data URL、内存图片仓库 |
 | `src/settings.rs` | 118 | 设置 JSON 默认值/读写/路径推导 |
 | `src/toast.rs` | 103 | Toast 位置、WS_EX_NOACTIVATE、焦点恢复、3 s 自动隐藏 |
 | `src/export.rs` | 136 | TXT/XLSX 写入（含单元测试）与 rfd 保存对话框 |
-| `Cargo.toml` / `Cargo.lock` | — | Rust 依赖锁定（Tauri 2.13、windows 0.62、RapidTable 无关） |
-| `tauri.conf.json` | — | 窗口、CSP/devCsp、能力、构建配置（bundle.active=false，Windows 路径不变） |
+| `Cargo.toml` / `Cargo.lock` | — | Rust 依赖锁定（Tauri 2.13、windows 0.62、单实例插件；`Cargo.lock` 已入库） |
+| `tauri.conf.json` | — | 窗口、CSP/devCsp、能力、构建配置、Windows 元数据与 NSIS 简中配置（bundle.active=false，Windows 路径不变） |
 | `tauri.macos.conf.json` | — | macOS 叠加配置：`bundle.active=true`、`targets=["app"]`、`icons/icon.icns`、`bundle.resources`（sidecar 脚本与模型 → `Resources/sidecar`） |
 | `icons/icon.icns` | — | macOS 应用图标（由现有 PNG 经 `iconutil` 生成） |
 | `capabilities/default.json` | — | main/toast 窗口权限 |
@@ -136,6 +136,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | `models/slanet-plus.onnx` | 7.4 MB | RapidTable 表格结构模型（离线必需） |
 | `tools/test_workers.py` | — | 三个 worker 的协议冒烟测试 |
 | `tools/make_samples.py` | — | 生成中文文本/表格/公式测试图 |
+| `tools/make_sample_pdf.py` | 18 | 用 PIL 把三张样图合成 `sample_multipage.pdf`（3 页） |
 
 ### 4.5 脚本与资源 `scripts/`, `assets/`
 
@@ -144,9 +145,13 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | `assets/samples/text_zh.png` | 1000×380 中文单据样图 |
 | `assets/samples/table_zh.png` | 850×460 4×5 中文表格样图 |
 | `assets/samples/formula.png` | 含积分/求和的公式样图 |
+| `assets/samples/sample_multipage.pdf` | 3 页多页 PDF 样张（文本/公式/表格各一页），用于验证批量识别 |
 | `scripts/e2e_smoke.ps1` | 全局热键 + 剪贴板 + Toast 端到端测试 |
 | `scripts/e2e_modes.ps1` | 驱动真实窗口完成三模式并截图 |
 | `scripts/make_icons.py` | 生成 Tauri 图标 |
+| `scripts/windows/Build-ScanScan.ps1` | 自动定位 MSVC/vcvars 并构建 release/debug，不修改快捷方式 |
+| `scripts/windows/Install-ScanScan.ps1` | 保留现有桌面快捷方式，按需创建中文开始菜单快捷方式 |
+| `scripts/windows/Test-ScanScan.ps1` | 校验 exe、快捷方式、WebView2、sidecar/模型、跨平台内容与单实例 |
 | `scripts/set_clipboard_image.ps1`、`send_hotkey.ps1`、`send_keys.ps1` | E2E 辅助脚本（STA 剪贴板/按键） |
 | `screenshots/*` | 真实 UI 截图与热键识别结果 |
 
@@ -157,6 +162,8 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 - **表格**：RapidTable SLANet_plus → HTML → Python 解析成矩形 rows → 前端可编辑网格；TXT 分隔符默认 `|`；XLSX 由 `rust_xlsxwriter` 生成。
 - **公式**：TexTeller 常驻 worker，首次加载约 7–10 s，之后约 2 s/张（RTX 3070）。
 - **生命周期保护**：worker 启动/调用均带超时看门狗（超时 `taskkill /T /F` 整棵进程树）；重启/设置路径变更走后台线程；热键单飞；剪贴板序列号变化时跳过自动复制。
+- **单实例**：`tauri-plugin-single-instance` 在二次启动时聚焦已有窗口，避免重复托盘与重复 Python worker。
+- **PDF**：pdfjs 在前端按页渲染 → base64 经 `load_image_base64` 入 ImageStore，逐页识别、10 页一批、按当前页序合并；后端不引入 PyMuPDF。
 - **安全/离线**：运行时无网络请求；报告/模型本地；生产 CSP 不含 Vite dev 源（`devCsp` 单独配置）。
 
 ## 6. 协作记录
@@ -184,7 +191,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 
 1. **打包分发**：Windows 侧 `bundle.active=false`，sidecar/模型/TexTeller 未随 exe 打包；`bundle.resources` + portable Python 是 Windows 侧的首要工作。macOS 侧已把 sidecar 代码与模型打进 `Contents/Resources/sidecar`，checkout 改名后仍可运行；剩余外部依赖为 `~/.scanscan/sidecar-venv` 与 TexTeller/HF 缓存。
 2. **深度验收**：worker 卡死超时、并发换图/连按热键、设置持久化、125%/150% DPI、副屏 Toast、干净机器离线启动尚未自动化。
-3. **单实例**：未引入 `tauri-plugin-single-instance`；二次启动会出现两套托盘/worker。
+3. **单实例**：已由 `tauri-plugin-single-instance` 解决；仍需在 Windows 实机回归一次二次启动聚焦。
 4. **窗口位置/大小持久化**：未引入 `tauri-plugin-window-state`。
 5. **图片仓库淘汰**：8 张上限按 HashMap 任意淘汰（可能淘汰当前图）；建议 LRU/提高上限。
 6. **设置保存竞态**：逐键保存、响应 last-write-wins；建议 debounce + revision CAS。
@@ -223,6 +230,7 @@ codesign --force --deep --sign - /tmp/scanscan-target/release/bundle/macos/ScanS
 
 ## 9. 变更记录
 
+- 2026-12-04（五）：合并 `origin/master`（Windows 本地化 + PDF 分支）。PDF 统一保留本地 pdfjs 批量方案，移除云端 PyMuPDF 分支（`pdf_info`/`pdf_page` worker 操作、`pick_input`/`load_input_path`/`load_pdf_page` 命令、`pymupdf` 依赖、`test_pdf_worker.py`、`e2e_pdf.ps1` 与旧 PDF 截图）；吸收单实例插件、`scripts/windows/` 构建/安装/测试脚本、NSIS 简中元数据、`Cargo.lock` 与 `sample_multipage.pdf`。
 - 2026-12-04（四）：PDF 多页批量识别 + macOS 托盘区域截屏 + 就地模式切换 + 原生标题栏。新增 `src/lib/pdf.ts`、`src/components/PdfWorkspace.tsx`、`src/styles/pdf.css`；Rust 新增 `read_file_base64` / `load_image_base64` / `pick_file_path` 命令与 `capture_region`（`screencapture -i -c`）、macOS 原生 App/编辑/窗口菜单、托盘「区域截屏识别」；macOS 叠加配置开启原生红绿灯（`decorations:true` + `titleBarStyle:Overlay` + `hiddenTitle:true`），前端按平台隐藏自定义窗口按钮。
 - 2026-12-04（三）：macOS `.app` 自包含打包。`tauri.macos.conf.json` 增加 map 形式 `bundle.resources`，把 `sidecar` 脚本与 `slanet-plus.onnx` 写入 `Contents/Resources/sidecar`；`resolve_root()` 增加 `resource_dir` / `_up_` 探测；新增外部解释器回退 `~/.scanscan/sidecar-venv`（`SCANSCAN_OCR_PYTHON` 可覆盖）；TexTeller 候选增加 `$HOME` 常见布局。以「仓库 `sidecar` 改名」方式验证文本/表格/公式三模式全部 PASS。同时清理 TexTeller 仓库 32 MB 日志与全部 `__pycache__`。
 - 2026-12-04（二）：macOS 公式识别打通。`formula_worker.py` 支持 CUDA→MPS→CPU 自动设备选择、空模型目录走 HuggingFace 离线缓存、模型目录错误给出中文修复提示；`settings.rs` 新增 TexTeller 跨平台探测（仓库上级 `Python/TexTeller`、上两级、`~/TexTeller`）与旧路径迁移，`formula_model_dir` 缺省为空；`workers.rs` 在解释器缺失时降级为 `unavailable` 而非 `error`；`commands.rs` 的 `restart_workers` 改为遵循用户 preload 设置；前端占位符平台化、公式结果标注 MPS。

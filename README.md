@@ -53,6 +53,7 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 - **macOS 托盘区域截屏**：单击菜单栏托盘图标呼出系统框选截图（等同 `Cmd+Shift+4` 到剪贴板），截图完成后自动聚焦主窗口并开始识别；右键菜单首项「区域截屏识别」为备用入口；
 - **PDF 多页批量识别**：拖入或打开 PDF 后生成页面缩略图，支持拖拽重排、单页 90° 旋转，按 **10 页/批** 顺序识别，自动合并为 `--- 第 X 页 ---` 分页文本并复制到剪贴板；
 - 托盘菜单：打开主窗口、识别剪贴板图片、退出；关闭主窗口默认最小化到托盘；
+- **单实例运行**：再次双击 exe 或快捷方式只聚焦已有窗口，不会启动第二套托盘与 Python worker；
 - 无边框主窗口、深色/浅色/跟随系统主题、可拖拽、可调整大小；
 - 所有识别均为本地推理，不上传图片，不需要登录。
 
@@ -232,7 +233,18 @@ $bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
 cmd /c "call `"$bat`" >nul 2>&1 && npm run tauri build"
 ```
 
-产物：`src-tauri\target\release\scanscan.exe`。当前 `bundle.active=false`，只生成可执行文件，不生成 MSI/NSIS 安装包。
+也可以直接使用 Windows 本地化脚本（自动定位 MSVC，不修改任何快捷方式）：
+
+```powershell
+# 1) 构建 release
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Build-ScanScan.ps1
+# 2) 创建中文开始菜单快捷方式；已存在的桌面快捷方式原样保留
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Install-ScanScan.ps1
+# 3) 校验 exe、快捷方式、WebView2、sidecar/模型与跨平台内容
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Test-ScanScan.ps1
+```
+
+产物：`src-tauri\target\release\scanscan.exe`。当前 `bundle.active=false`，只生成可执行文件，不生成 MSI/NSIS 安装包；NSIS 简体中文语言配置已预置，待打包 sidecar 与 TexTeller 后再启用。
 
 **macOS** — 在仓库根目录：
 
@@ -273,7 +285,7 @@ npm run tauri dev                                            # 两端通用
 
 ### PDF 多页批量识别
 
-1. 把 `.pdf` 拖入窗口，或「打开文件」选择 PDF；左侧生成带页码的缩略图网格。
+1. 把 `.pdf` 拖入窗口，或「打开文件」选择 PDF；左侧生成带页码的缩略图网格。仓库自带 `assets/samples/sample_multipage.pdf`（3 页）可直接用于验证。
 2. 批次固定 10 页：首批按钮为「开始识别（第 1–10 页）」。
 3. 拖拽缩略图可重排，悬停卡片点 `↺` / `↻` 可单页旋转；当前批次内发生改动后按钮变为「重新识别当前 10 页」。
 4. 一批完成后按钮变为「继续识别（第 X–Y 页）」，按顺序处理下一批；全部完成后显示「全部识别完成」。
@@ -290,7 +302,7 @@ Toast 是独立的透明置顶窗口：文字内容 + 底部 3px 进度条。进
 | ---------------- | --------------- | ---------------------------------------------------------- |
 | `Alt+Shift+O`    | `⌥+Shift+O`     | 全局：识别剪贴板图片 → 自动复制 → 弹出提示（可在设置查看） |
 | `Ctrl+V`         | `⌘+V`           | 窗口内粘贴剪贴板图片（焦点不在输入框时）                   |
-| `Ctrl+O`         | `⌘+O`           | 打开图片文件                                               |
+| `Ctrl+O`         | `⌘+O`           | 打开图片 / PDF 文件                                        |
 | `Ctrl+Enter`     | `⌘+Enter`       | 开始识别                                                   |
 | `Ctrl+1 / 2 / 3` | `⌘+1 / 2 / 3`   | 切换文本 / 公式 / 表格                                     |
 | `Ctrl+,`         | `⌘+,`           | 打开设置                                                   |

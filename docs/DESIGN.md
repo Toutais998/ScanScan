@@ -52,6 +52,8 @@ Global hotkey `Alt+Shift+O`: read image from clipboard, OCR text, copy result, s
 
 Workers are long-lived and load models once. Rust serializes requests per worker and waits for the matching `id`. Worker crash -> kill, mark status, respawn on next request. All Python invocations use `-u`, `PYTHONUTF8=1`, `PYTHONIOENCODING=utf-8`.
 
+Single instance: `tauri-plugin-single-instance` focuses the existing main window on a second launch, so only one tray icon and one worker pair ever run.
+
 ## 4. Worker JSONL protocol
 Startup (worker -> Rust):
 ```json

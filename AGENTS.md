@@ -9,6 +9,7 @@ ScanScan is a local-only desktop OCR workbench for **Windows 11 and macOS**. It 
 - **Text** from screenshots/images, auto-copies to the system clipboard, and shows a 3-second toast with a progress bar.
 - **Formulas** from images to LaTeX through a locally deployed TexTeller model.
 - **Tables** from cropped images, editable in a grid, exported as TXT (configurable delimiter, default `|`) or XLSX.
+- **PDF documents** dropped/picked into the app; pdfjs renders pages locally, the workspace batches 10 pages at a time in current order and merges the text as `--- 第 X 页 ---` blocks.
 
 The app is built with **Tauri 2 + Rust** (native shell, clipboard, tray, global hotkey, XLSX, Windows OCR) and **React 19 + TypeScript + Vite** (UI). Recognition runs in long-lived Python sidecars: RapidOCR + RapidTable for text/tables, and TexTeller + PyTorch for formulas.
 
@@ -94,11 +95,15 @@ Key backend modules:
 Always build the Rust side inside an MSVC environment:
 
 ```powershell
+# Option A: helper script (locates MSVC/vcvars itself, keeps shortcuts untouched)
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Build-ScanScan.ps1
+
+# Option B: manual vcvars
 $bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
 cmd /c "call `"$bat`" >nul 2>&1 && npm run tauri build"
 ```
 
-- Release output: `src-tauri/target/release/scanscan.exe` (bundle.active is false on Windows; no installer yet).
+- Release output: `src-tauri/target/release/scanscan.exe` (bundle.active is false on Windows; no installer yet). Keep this path stable: the user's desktop shortcut `C:\Users\Administrator\Desktop\scanscan.lnk` points at it.
 - Debug output: `src-tauri/target/debug/scanscan.exe`.
 - Frontend only: `npm run build` (runs `tsc --noEmit` then Vite).
 - Dev: `npm run tauri dev` from a vcvars-initialized shell.
@@ -132,6 +137,16 @@ pwsh -ExecutionPolicy Bypass -File .\sidecar\setup_sidecar.ps1
 
 Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-table==3.0.2`, `tqdm`, keeps `sidecar\models\slanet-plus.onnx`, and warms RapidOCR. First run needs network; runtime recognition is offline.
 
+### Windows localization and desktop integration
+
+- Helper scripts live in `scripts/windows/`:
+  - `Build-ScanScan.ps1` — locates MSVC/vcvars and builds release/debug; never touches shortcuts.
+  - `Install-ScanScan.ps1` — preserves an existing desktop shortcut by default (hash must not change) and creates the Chinese Start Menu shortcut only if absent. `-RepairDesktopShortcut` is the only opt-in way to rebuild the desktop shortcut.
+  - `Test-ScanScan.ps1` — verifies the exe, shortcuts, WebView2, sidecar/model paths, no deleted tracked files, darwin optional deps still present, and optional single-instance behavior.
+- Single-instance launch is enabled via `tauri-plugin-single-instance`; a second launch focuses the existing window instead of starting another tray + Python workers.
+- Windows metadata/NSIS localization lives in `tauri.conf.json` (`publisher`, `copyright`, Chinese `shortDescription`/`longDescription`, `bundle.windows.nsis.languages = ["SimpChinese"]`). `bundle.active` stays `false`; do not enable an installer without bundling/pointing to the Python sidecar and TexTeller dependencies.
+- Cross-platform preservation rule: never delete macOS/Linux files, platform-conditional configuration, or `package-lock.json` darwin optional dependencies while doing Windows work. `Test-ScanScan.ps1` checks that no tracked files are deleted and that darwin references remain.
+
 ## 6. Runtime architecture and invariants
 
 - Frontend calls Rust with Tauri `invoke`. Images are stored in a Rust `ImageStore` keyed by UUID. Frontend receives a resized preview data URL; recognition never re-uploads large base64 images.
@@ -143,6 +158,7 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 - Formula worker sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. Never let it download from HuggingFace.
 - The toast window is transparent, always-on-top, skip-taskbar, and must not steal focus. `toast.rs` sets `WS_EX_NOACTIVATE` and restores the previous foreground window on Windows; on macOS it uses `set_focusable(false)` + `set_ignore_cursor_events(true)` + `set_visible_on_all_workspaces(true)`. Keep this behavior.
 - The main window close button hides to tray instead of exiting. Tray quit calls `app.exit(0)`.
+- Single-instance is enforced by `tauri-plugin-single-instance`: the second launch calls `show_main` and exits, so there is only ever one tray icon and one pair of Python workers.
 - PDF workspaces are frontend-only: `src/lib/pdf.ts` renders pages with pdfjs to PNG, sends base64 through `load_image_base64`, and recognizes **one page at a time**, so the 8-image `ImageStore` cap is never exceeded. Batches are always 10 pages in current order, merged as `--- 第 X 页 ---` blocks and copied to the clipboard.
 - macOS tray capture: `commands::capture_region` runs `/usr/sbin/screencapture -i -c` on a background thread, reads the clipboard image, shows/focuses the main window and emits `capture:ready`; `capture:cancelled` fires when the user presses Esc. macOS tray left-click triggers capture (tray-icon never emits `DoubleClick` on macOS); Windows left-click still shows the window.
 - macOS chrome: the base `tauri.conf.json` keeps `decorations:false`; the macOS overlay enables `decorations:true` + `titleBarStyle:"Overlay"` + `hiddenTitle:true`, and `TitleBar.tsx` hides the custom window buttons (`IS_MAC` + `.titlebar--macos`, 76px left padding) so the native traffic lights never overlap content.
@@ -206,6 +222,7 @@ Expected results:
 - `test_workers.py` prints `ok: true` for text, table, and formula; table rows must match the 4×5 sample.
 - macOS worker smoke: `ready` with `text/table: true`, then a `text` result containing 星野/采购/验收 and a 4×5 `table` grid.
 - `e2e_smoke.ps1` must end with `E2E RESULT: PASS`; clipboard text must contain 星野/采购/验收.
+- PDF: open `assets/samples/sample_multipage.pdf` (3 pages) in the app, confirm the thumbnail workspace, batch recognition, and the merged `--- 第 X 页 ---` clipboard text.
 - UI screenshots are written to `screenshots/`. Review them after any visual change.
 
 ## 9. Known pitfalls
@@ -269,6 +286,7 @@ This project follows the global multi-agent protocol:
 - [ ] `test_workers.py` returns ok for text/table/formula (Windows); macOS worker smoke returns text + table.
 - [ ] macOS formula worker reaches `ready` with `device=mps` and returns correct LaTeX for `assets/samples/formula.png` in <= 15 s.
 - [ ] `e2e_smoke.ps1` ends with `E2E RESULT: PASS` (hotkey + clipboard + toast).
+- [ ] Windows: launching the exe twice keeps one instance and focuses the existing window.
 - [ ] UI screenshots in `screenshots/` reviewed for regressions.
 - [ ] macOS `.app` built, ad-hoc signed, installed in `/Applications`, and launches; `Contents/Resources/sidecar` exists and the app still works with the repo `sidecar/` renamed away.
 - [ ] README / File_Scan / this file updated for changed behavior.

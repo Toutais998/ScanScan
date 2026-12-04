@@ -59,7 +59,21 @@
     "windows": {
       "webviewInstallMode": {
         "type": "skip"
+      },
+      "nsis": {
+        "languages": [
+          "SimpChinese"
+        ],
+        "displayLanguageSelector": false,
+        "installMode": "currentUser",
+        "installerIcon": "icons/icon.ico",
+        "startMenuFolder": "ScanScan"
       }
-    }
+    },
+    "publisher": "Toutais",
+    "copyright": "Copyright © 2026 Toutais. All rights reserved.",
+    "shortDescription": "ScanScan — 本地离线文本、公式、表格识别",
+    "longDescription": "ScanScan 是一款完全本地运行的桌面识别工具，支持文本 OCR、公式转 LaTeX、表格转 TXT/Excel 与 PDF 多页批量识别；识别结果默认复制到剪贴板并弹出 3 秒提示。",
+    "category": "Productivity"
   }
 }

@@ -254,6 +254,9 @@ pub fn run() {
         .build();
 
     tauri::Builder::default()
+        .plugin(tauri_plugin_single_instance::init(|app, _args, _cwd| {
+            show_main(app);
+        }))
         .plugin(shortcut_plugin)
         .setup(|app| {
             let root = resolve_root(app.handle());
