@@ -8,6 +8,12 @@
     "icon": [
       "icons/icon.icns"
     ],
+    "resources": {
+      "../sidecar/ocr_worker.py": "sidecar/ocr_worker.py",
+      "../sidecar/formula_worker.py": "sidecar/formula_worker.py",
+      "../sidecar/requirements.txt": "sidecar/requirements.txt",
+      "../sidecar/models": "sidecar/models"
+    },
     "macOS": {
       "minimumSystemVersion": "10.15"
     }

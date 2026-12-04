@@ -126,8 +126,8 @@ ScanScan/
 ├─ src-tauri/                             Rust / Tauri 后端
 │  ├─ src/                                commands · workers · toast · native_ocr · export
 │  ├─ tauri.conf.json                     Windows / 通用配置（保持不变）
-│  └─ tauri.macos.conf.json               macOS `.app` 打包叠加配置
-├─ sidecar/                               ocr_worker.py、formula_worker.py、模型、依赖清单
+│  └─ tauri.macos.conf.json               macOS `.app` 叠加配置（含 bundle.resources）
+├─ sidecar/                               ocr_worker.py、formula_worker.py、模型、依赖清单、.venv
 ├─ assets/samples/                        中文文本 / 表格 / 公式样例图
 ├─ scripts/                               图标生成与 E2E 脚本
 └─ screenshots/                           E2E 截图与验证产物
@@ -237,7 +237,9 @@ CARGO_TARGET_DIR=/tmp/scanscan-target \
   npm run tauri build -- --config src-tauri/tauri.macos.conf.json
 ```
 
-产物：`/tmp/scanscan-target/release/bundle/macos/ScanScan.app`。`tauri.macos.conf.json` 只叠加 macOS 所需字段（`bundle.active=true`、`targets=["app"]`、`icons/icon.icns`），Windows 配置 `tauri.conf.json` 保持不变。未签名构建需 ad-hoc 签名后才能稳定启动：
+产物：`/tmp/scanscan-target/release/bundle/macos/ScanScan.app`（约 14 MB）。`tauri.macos.conf.json` 只叠加 macOS 所需字段（`bundle.active=true`、`targets=["app"]`、`icons/icon.icns`、`bundle.resources`），Windows 配置 `tauri.conf.json` 保持不变。
+
+打包会把 sidecar **代码与模型**复制进应用包：`Contents/Resources/sidecar/{ocr_worker.py,formula_worker.py,requirements.txt,models/slanet-plus.onnx}`，因此应用启动后不再依赖 checkout 里的 `sidecar/` 目录；Python 解释器与 TexTeller 仍为外部依赖（见「故障排查」）。未签名构建需 ad-hoc 签名后才能稳定启动：
 
 ```bash
 codesign --force --deep --sign - "/tmp/scanscan-target/release/bundle/macos/ScanScan.app"
@@ -318,7 +320,7 @@ macOS（Apple Silicon，CPU / ONNX Runtime）实测：
 - **没有区域截图功能**：当前依赖截图工具/系统截图进入剪贴板，或拖入文件；
 - **没有 PDF / 批量队列**：v1 聚焦单图三模式；
 - **未生成安装包**：Windows 侧 `bundle.active=false`，仅提供 exe；macOS 侧生成 `.app`（未公证）；PyInstaller/portable sidecar 打包是后续工作；
-- **TexTeller 与 sidecar 未打进可执行文件**：当前依赖本机 Python 环境；换机部署需按上文准备 sidecar 与 TexTeller；
+- **sidecar 代码与模型已打包，但 Python 运行时仍是外部依赖**：macOS 的 `.app` 自带 `Contents/Resources/sidecar/`（脚本 + `slanet-plus.onnx`），但 OCR 解释器来自 `~/.scanscan/sidecar-venv`（或 `SCANSCAN_OCR_PYTHON`），TexTeller 与 HF 缓存也仍在外部；换机需重新准备这两处运行时；
 - **macOS 公式识别依赖本机 TexTeller 部署**：未部署时公式页会提示未配置，文本/表格不受影响；
 - **Windows 本机 OCR** 依赖系统 zh-CN 语言包；缺失时自动回退 RapidOCR；macOS 无此引擎；
 - **复杂表格**（严重合并单元格、手写表格）识别可能错位，UI 提供可编辑单元格兜底；
@@ -327,13 +329,14 @@ macOS（Apple Silicon，CPU / ONNX Runtime）实测：
 
 ## 故障排查
 
-1. **提示 worker 启动失败**：查看配置目录下 `logs/ocr-worker.log`；确认 `sidecar/.venv/Scripts/python.exe`（Windows）或 `sidecar/.venv/bin/python3`（macOS）存在，并在设置中重新选择路径。
+1. **提示 worker 启动失败**：查看配置目录下 `logs/ocr-worker.log`。解释器查找顺序（macOS）：`SCANSCAN_OCR_PYTHON` → `<root>/sidecar/.venv/bin/python3` → `~/.scanscan/sidecar-venv/bin/python3`；Windows 仍为 `sidecar\.venv\Scripts\python.exe`。缺失时可在设置中手动指定，或复制一份：`cp -a sidecar/.venv ~/.scanscan/sidecar-venv`。注意：**已保存过设置的用户**，`settings.json` 里可能留存旧的绝对路径，仓库改名后需要清空该文件或在设置中重新选择解释器（也可用 `SCANSCAN_OCR_PYTHON` 覆盖）。
 2. **公式一直加载/失败**：查看配置目录下 `logs/formula-worker.log`。先确认 TexTeller Python 路径存在（`.../.venv/bin/python3`），再确认模型：留空表示用 HuggingFace 缓存，自定义目录必须含 `config.json`。可用命令行单独冒烟：`printf '{"id":1,"op":"formula","image":"<图片>"}\n' | <TexTellerPython> -u sidecar/formula_worker.py`。
 3. **全局热键无反应**：检查是否被其他软件占用；设置 → 诊断中重启 Worker；确保托盘中的 ScanScan 仍在运行。
 4. **导出 Excel 打不开**：确认选择的是 `.xlsx` 后缀；文件由 `rust_xlsxwriter` 生成，Excel/WPS/LibreOffice 均可打开。
 5. **构建时报找不到 link.exe**：请在 MSVC x64 开发者终端运行，或先执行 `vcvars64.bat`（仅 Windows）。
 6. **macOS 提示应用已损坏 / 无法打开**：本地 ad-hoc 签名构建请执行 `xattr -dr com.apple.quarantine /Applications/ScanScan.app`；分发需 Developer ID 签名与公证。
-7. **macOS 公式很慢或报 MPS 错误**：默认已自动选 MPS（比 CPU 快约 1.6×）。若遇 MPS 算子不支持，启动前设置 `SCANSCAN_TEXTELLER_DEVICE=cpu` 改用 CPU；`beams` 固定为 4（降到 1 会明显降低准确率）。
+7. **macOS 移动/重命名仓库后无法识别**：`.app` 已自带 sidecar 脚本与模型，正常无需仓库；若仍失败，多为解释器/TexTeller 路径失效——按上面第 1、2 条检查 `~/.scanscan/sidecar-venv` 与 TexTeller 位置，或用 `SCANSCAN_HOME` 指向含 `sidecar/ocr_worker.py` 的目录。
+8. **macOS 公式很慢或报 MPS 错误**：默认已自动选 MPS（比 CPU 快约 1.6×）。若遇 MPS 算子不支持，启动前设置 `SCANSCAN_TEXTELLER_DEVICE=cpu` 改用 CPU；`beams` 固定为 4（降到 1 会明显降低准确率）。
 
 ## 项目文档与协作
 

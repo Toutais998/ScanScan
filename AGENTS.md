@@ -30,7 +30,7 @@ Everything is offline at runtime. Do not add telemetry, cloud OCR, login, or net
 
 - macOS 27.2.1 arm64, Apple Silicon; Xcode Command Line Tools at `/Library/Developer/CommandLineTools`.
 - Rust 1.98.1 `aarch64-apple-darwin`; Node.js 26.13.1 / npm 11.20.0.
-- Sidecar venv: `uv venv --python 3.13 sidecar/.venv` (CPython 3.13.18) + `uv pip install -r sidecar/requirements.txt`; onnxruntime 1.32.0 arm64 verified.
+- Sidecar venv: `uv venv --python 3.13 sidecar/.venv` (CPython 3.13.18) + `uv pip install -r sidecar/requirements.txt`; onnxruntime 1.32.0 arm64 verified. A copy lives at `~/.scanscan/sidecar-venv` (231 MB) so the installed `.app` keeps working when the checkout is renamed.
 - TexTeller is deployed at `/Users/huzirui/Desktop/Code/Python/TexTeller` (1.6 GB): venv `.venv` = **Python 3.14.10**, torch 2.14.0 + torchvision 0.29.0 + transformers 4.47.0 + texteller 1.0.2. `torch.backends.mps.is_available()` = true.
 - There is **no** `hf_texteller/` directory on macOS; weights live only in `~/.cache/huggingface/hub/models--OleehyO--TexTeller` (1.1 GB). `load_model(None)` resolves the default repo `OleehyO/TexTeller` from that cache with `HF_HUB_OFFLINE=1`.
 - Verified macOS formula latency (sample `assets/samples/formula.png`, beams=4): model load ~7.6-10.4 s, MPS inference **5.3-6.7 s**; CPU is ~11 s. beams=1 misreads `-\infty`, so keep beams=4.
@@ -51,8 +51,9 @@ ScanScan/
 ├─ src/                          React app, components, icons, styles
 ├─ src-tauri/                    Cargo/Tauri app, config, icons, capabilities
 │  ├─ tauri.conf.json            Windows/general config — DO NOT change for macOS
-│  └─ tauri.macos.conf.json      macOS-only overlay (bundle.active, .app target, .icns)
-├─ sidecar/                      ocr_worker.py, formula_worker.py, requirements, models
+│  └─ tauri.macos.conf.json      macOS-only overlay (bundle.active, .app target, .icns,
+│                                bundle.resources -> Resources/sidecar)
+├─ sidecar/                      ocr_worker.py, formula_worker.py, requirements, models, .venv
 ├─ assets/samples/               Chinese text/table/formula smoke-test images
 ├─ scripts/                      build icons + smoke/E2E scripts
 └─ screenshots/                  actual UI screenshots from E2E runs
@@ -118,7 +119,9 @@ open "/Applications/ScanScan.app"
 ```
 
 - `tauri build` runs `beforeBuildCommand` (`npm run build`), so `dist/` is regenerated; delete it afterwards to keep the tree clean.
-- The `.app` resolves the sidecar through `resolve_root()`: `SCANSCAN_HOME` -> executable ancestry -> compile-time `CARGO_MANIFEST_DIR`. When installed in `/Applications` it still points at this checkout. Set `SCANSCAN_HOME` to relocate it.
+- The `.app` bundles sidecar **code + models** into `Contents/Resources/sidecar/` (map-form `bundle.resources` in the macOS overlay, so no `_up_` segment appears). `resolve_root()` probes, in order: `SCANSCAN_HOME` -> `Contents/Resources` -> `Contents/Resources/_up_` -> executable ancestry -> compile-time `CARGO_MANIFEST_DIR`.
+- Python runtimes stay external: the OCR interpreter resolves via `SCANSCAN_OCR_PYTHON` -> `<root>/sidecar/.venv` -> `~/.scanscan/sidecar-venv` (macOS only; Windows keeps `<root>/sidecar/.venv/Scripts/python.exe`). Provision the fallback with `mkdir -p ~/.scanscan && cp -a sidecar/.venv ~/.scanscan/sidecar-venv`.
+- TexTeller stays external and is discovered through `tex_root_candidates()`: repo-relative layouts, then `$HOME/Desktop/Code/Python/TexTeller`, `$HOME/Code/Python/TexTeller`, `$HOME/Projects/Python/TexTeller`, `$HOME/TexTeller` (macOS), then the Windows fallback.
 - Ad-hoc signed builds are local-only; distribution needs Developer ID + notarization.
 
 ### Sidecar setup
@@ -157,11 +160,12 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 
 - Settings file: `%APPDATA%\com.scanscan.desktop\settings.json` (Windows) / `~/Library/Application Support/com.scanscan.desktop/settings.json` (macOS); created on first settings change.
 - Logs: `<config dir>/logs/ocr-worker.log`, `formula-worker.log`.
-- Defaults are computed in `settings.rs`: `ocr_python` = `sidecar/.venv/Scripts/python.exe` (Windows) or `sidecar/.venv/bin/python3` (macOS).
+- Defaults are computed in `settings.rs`: `ocr_python` = `sidecar/.venv/Scripts/python.exe` (Windows), or on macOS `SCANSCAN_OCR_PYTHON` -> `<root>/sidecar/.venv/bin/python3` -> `~/.scanscan/sidecar-venv/bin/python3` (`ocr_python_default`).
 - TexTeller root discovery (`tex_root_candidates`) tries, in order: `<root>/../Python/TexTeller` (macOS layout), `<root>/../../Python/TexTeller` (Windows layout), `$HOME/TexTeller`, then the platform fallback (`D:\Code\Project\Python\TexTeller` on Windows). The first candidate containing a `.venv` wins.
 - `formula_model_dir` defaults to `<tex_root>/hf_texteller` only when that directory exists; otherwise it is empty, which means "use the TexTeller default repo from the offline HF cache". An explicitly empty value is preserved on non-Windows.
 - `preload_formula` defaults to `cfg!(windows) || <resolved formula python>.is_file()`; every preload path (`ensure`) additionally degrades to status `unavailable` (never `error`) when the interpreter is missing, so the titlebar never shows a false `服务异常`.
 - Changing OCR/TexTeller paths in Settings restarts workers. Theme/engine/delimiter changes apply immediately.
+- `settings.json` persists absolute interpreter paths once the user edits any setting. After moving the checkout, delete that file (or re-pick the paths / set `SCANSCAN_OCR_PYTHON`) — defaults alone cannot override a saved value.
 - The app's identifier is `com.scanscan.desktop`; product name is `ScanScan`.
 
 ## 8. Testing and verification
@@ -217,7 +221,8 @@ Expected results:
 11. **Offline**: no runtime network calls. If a dependency tries to download a model, preload/vendor it in `sidecar/models` or the package cache.
 12. **CSP**: `tauri.conf.json` allows `ipc:`/`http://ipc.localhost` and Vite dev HTTP/WS. If IPC or HMR breaks, inspect the CSP and capabilities before disabling security.
 13. **Screenshot scripts steal focus?** They run in one STA PowerShell process and use `PrintWindow` where possible. Do not reintroduce child `powershell.exe` consoles for SendKeys.
-14. **macOS bundle resolution**: a `.app` in `/Applications` finds the checkout through the compile-time `CARGO_MANIFEST_DIR`; moving the repo breaks it until `SCANSCAN_HOME` is set.
+14. **macOS bundle resolution**: a `.app` in `/Applications` runs from `Contents/Resources/sidecar` (bundled code+models) and does NOT need the checkout. Only the Python runtimes are external (`~/.scanscan/sidecar-venv`, TexTeller venv). If a renamed checkout still breaks, check the interpreter paths first; `SCANSCAN_HOME` is a last-resort override pointing at a directory that contains `sidecar/ocr_worker.py`.
+15. **Bundled resources are snapshots**: `Resources/sidecar/*.py` is copied at build time. Any change to `sidecar/` only reaches `/Applications/ScanScan.app` after a rebuild + reinstall.
 
 ## 10. UI/UX rules
 
@@ -259,7 +264,7 @@ This project follows the global multi-agent protocol:
 - [ ] macOS formula worker reaches `ready` with `device=mps` and returns correct LaTeX for `assets/samples/formula.png` in <= 15 s.
 - [ ] `e2e_smoke.ps1` ends with `E2E RESULT: PASS` (hotkey + clipboard + toast).
 - [ ] UI screenshots in `screenshots/` reviewed for regressions.
-- [ ] macOS `.app` built, ad-hoc signed, installed in `/Applications`, and launches.
+- [ ] macOS `.app` built, ad-hoc signed, installed in `/Applications`, and launches; `Contents/Resources/sidecar` exists and the app still works with the repo `sidecar/` renamed away.
 - [ ] README / File_Scan / this file updated for changed behavior.
 - [ ] All changes committed locally with a Simplified Chinese commit message.
 - [ ] No runtime network dependency introduced; no secrets; no CJK temp paths.

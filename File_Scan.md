@@ -25,7 +25,9 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | **macOS** 前端构建 | `npm run build`（macOS 27.2.1 arm64） | ✅ 通过（tsc + Vite 8） |
 | **macOS** 后端编译 | `CARGO_TARGET_DIR=/tmp/scanscan-target cargo check --manifest-path src-tauri/Cargo.toml` | ✅ 0 error / 0 warning |
 | **macOS** OCR worker 冒烟 | `sidecar/.venv/bin/python3 sidecar/ocr_worker.py`（Py3.13.18 + onnxruntime 1.32.0） | ✅ text 580 ms（5 行全对）、table 458 ms（4×5 全对） |
-| **macOS** `.app` 打包 | `tauri build --config src-tauri/tauri.macos.conf.json` | ✅ 生成、ad-hoc 签名并安装到 `/Applications/ScanScan.app` |
+| **macOS** `.app` 打包 | `tauri build --config src-tauri/tauri.macos.conf.json` | ✅ 生成、ad-hoc 签名并安装到 `/Applications/ScanScan.app`（14.4 MB，含 `Resources/sidecar`） |
+| **macOS** 资源打包 | `bundle.resources`（map 形式） | ✅ `Contents/Resources/sidecar/{ocr_worker.py,formula_worker.py,requirements.txt,models/slanet-plus.onnx}`，未包含 `.venv` |
+| **macOS** 独立运行（仓库 `sidecar` 改名） | `mv sidecar sidecar.bak` 后启动 `.app` | ✅ 文本全局热键 PASS、表格 5×4 PASS（763 ms）、公式 MPS PASS（9134 ms）；已还原 `sidecar` |
 | **macOS** 公式 worker 冒烟 | `formula_worker.py`（TexTeller Py3.14 + torch 2.14） | ✅ `ready` device=mps（init 10.4 s）、LaTeX 正确（5.6 s） |
 | **macOS** 公式离线默认模型 | `SCANSCAN_TEXTELLER_MODEL` 置空 | ✅ `load_model(None)` 从 HF 缓存加载，全程离线 |
 | **macOS** 缺 TexTeller 降级 | 解释器缺失 | ✅ 公式状态 `unavailable`，标题栏不误报「服务异常」 |
@@ -43,7 +45,8 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | 设置文件 | `%APPDATA%\com.scanscan.desktop\settings.json`（首次修改设置后生成） |
 | Worker 日志 | `%APPDATA%\com.scanscan.desktop\logs\{ocr,formula}-worker.log` |
 | OCR sidecar Python | `sidecar\.venv\Scripts\python.exe` |
-| OCR sidecar Python（macOS） | `sidecar/.venv/bin/python3` |
+| OCR sidecar Python（macOS） | 解析顺序：`SCANSCAN_OCR_PYTHON` → `sidecar/.venv/bin/python3`（若存在）→ `~/.scanscan/sidecar-venv/bin/python3`（外部副本，仓库改名后的回退） |
+| 应用内 sidecar 资源（macOS） | `/Applications/ScanScan.app/Contents/Resources/sidecar/`（脚本 + ONNX 模型） |
 | macOS 应用包 | `/Applications/ScanScan.app`（ad-hoc 签名，未公证） |
 | macOS 构建产物（仓库外） | `/tmp/scanscan-target/release/bundle/macos/ScanScan.app` |
 | 跨平台交接文档 | `docs/handoff/HANDOFF_SUMMARY.md`、`CHANGED_FILES.md`、`Next_Step.md` |
@@ -108,7 +111,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | `src/export.rs` | 136 | TXT/XLSX 写入（含单元测试）与 rfd 保存对话框 |
 | `Cargo.toml` / `Cargo.lock` | — | Rust 依赖锁定（Tauri 2.13、windows 0.62、RapidTable 无关） |
 | `tauri.conf.json` | — | 窗口、CSP/devCsp、能力、构建配置（bundle.active=false，Windows 路径不变） |
-| `tauri.macos.conf.json` | — | macOS 叠加配置：`bundle.active=true`、`targets=["app"]`、`icons/icon.icns` |
+| `tauri.macos.conf.json` | — | macOS 叠加配置：`bundle.active=true`、`targets=["app"]`、`icons/icon.icns`、`bundle.resources`（sidecar 脚本与模型 → `Resources/sidecar`） |
 | `icons/icon.icns` | — | macOS 应用图标（由现有 PNG 经 `iconutil` 生成） |
 | `capabilities/default.json` | — | main/toast 窗口权限 |
 | `icons/*` | — | 由 `scripts/make_icons.py` 生成的应用图标 |
@@ -170,7 +173,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 
 按优先级：
 
-1. **打包分发**：Windows 侧 `bundle.active=false`，sidecar/模型/TexTeller 未随 exe 打包；`bundle.resources` + portable Python 是 v1.1 的首要工作。macOS 侧已生成 `.app`，但 sidecar 仍指向本机 checkout（`SCANSCAN_HOME` 可覆盖），同样需要后续打包。
+1. **打包分发**：Windows 侧 `bundle.active=false`，sidecar/模型/TexTeller 未随 exe 打包；`bundle.resources` + portable Python 是 Windows 侧的首要工作。macOS 侧已把 sidecar 代码与模型打进 `Contents/Resources/sidecar`，checkout 改名后仍可运行；剩余外部依赖为 `~/.scanscan/sidecar-venv` 与 TexTeller/HF 缓存。
 2. **深度验收**：worker 卡死超时、并发换图/连按热键、设置持久化、125%/150% DPI、副屏 Toast、干净机器离线启动尚未自动化。
 3. **单实例**：未引入 `tauri-plugin-single-instance`；二次启动会出现两套托盘/worker。
 4. **窗口位置/大小持久化**：未引入 `tauri-plugin-window-state`。
@@ -211,6 +214,7 @@ codesign --force --deep --sign - /tmp/scanscan-target/release/bundle/macos/ScanS
 
 ## 9. 变更记录
 
+- 2026-12-04（三）：macOS `.app` 自包含打包。`tauri.macos.conf.json` 增加 map 形式 `bundle.resources`，把 `sidecar` 脚本与 `slanet-plus.onnx` 写入 `Contents/Resources/sidecar`；`resolve_root()` 增加 `resource_dir` / `_up_` 探测；新增外部解释器回退 `~/.scanscan/sidecar-venv`（`SCANSCAN_OCR_PYTHON` 可覆盖）；TexTeller 候选增加 `$HOME` 常见布局。以「仓库 `sidecar` 改名」方式验证文本/表格/公式三模式全部 PASS。同时清理 TexTeller 仓库 32 MB 日志与全部 `__pycache__`。
 - 2026-12-04（二）：macOS 公式识别打通。`formula_worker.py` 支持 CUDA→MPS→CPU 自动设备选择、空模型目录走 HuggingFace 离线缓存、模型目录错误给出中文修复提示；`settings.rs` 新增 TexTeller 跨平台探测（仓库上级 `Python/TexTeller`、上两级、`~/TexTeller`）与旧路径迁移，`formula_model_dir` 缺省为空；`workers.rs` 在解释器缺失时降级为 `unavailable` 而非 `error`；`commands.rs` 的 `restart_workers` 改为遵循用户 preload 设置；前端占位符平台化、公式结果标注 MPS。
 - 2026-12-04：macOS 跨平台移植。`windows` crate 改为 Windows 目标专属依赖；新增 `native_ocr_stub.rs`；`toast`/`settings`/`workers` 平台分支化；新增 `tauri.macos.conf.json` 与 `icon.icns`；macOS sidecar 用 CPython 3.13.18 重建并冒烟通过；`.app` 打包、ad-hoc 签名并安装到 `/Applications`；`.gitignore` 全面重写并取消跟踪 `src-tauri/gen/schemas/`；README/AGENTS 增补 macOS 章节与中文提交约定。
 - 2026-12-02：首版本地开发完成；Claude UI 规格 + 视觉复审、独立架构审查；完成 timeout/异步重启/请求身份/剪贴板序列号/热键单飞/CSP 等修复；release 构建与端到端验证。

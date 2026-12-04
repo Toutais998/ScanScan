@@ -47,6 +47,34 @@ fn python_in_venv(venv: &Path) -> PathBuf {
 }
 
 #[cfg(windows)]
+fn ocr_python_default(root: &Path) -> PathBuf {
+    python_in_venv(&root.join("sidecar").join(".venv"))
+}
+
+#[cfg(not(windows))]
+fn ocr_python_default(root: &Path) -> PathBuf {
+    if let Some(value) = std::env::var_os("SCANSCAN_OCR_PYTHON") {
+        let path = PathBuf::from(value);
+        if path.is_file() {
+            return path;
+        }
+    }
+    let local = python_in_venv(&root.join("sidecar").join(".venv"));
+    if local.is_file() {
+        return local;
+    }
+    // The bundled .app carries sidecar scripts while the interpreter lives
+    // in a stable per-user location so the checkout can move.
+    if let Some(home) = std::env::var_os("HOME") {
+        let external = python_in_venv(&PathBuf::from(home).join(".scanscan").join("sidecar-venv"));
+        if external.is_file() {
+            return external;
+        }
+    }
+    local
+}
+
+#[cfg(windows)]
 fn tex_root_fallback() -> PathBuf {
     PathBuf::from(r"D:\Code\Project\Python\TexTeller")
 }
@@ -58,12 +86,32 @@ fn tex_root_fallback() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("TexTeller"))
 }
 
+#[cfg(windows)]
+fn tex_root_home_candidates() -> Vec<PathBuf> {
+    Vec::new()
+}
+
+#[cfg(not(windows))]
+fn tex_root_home_candidates() -> Vec<PathBuf> {
+    let Some(home) = std::env::var_os("HOME") else {
+        return Vec::new();
+    };
+    let home = PathBuf::from(home);
+    vec![
+        home.join("Desktop").join("Code").join("Python").join("TexTeller"),
+        home.join("Code").join("Python").join("TexTeller"),
+        home.join("Projects").join("Python").join("TexTeller"),
+        home.join("TexTeller"),
+    ]
+}
+
 fn tex_root_candidates(root: &Path) -> Vec<PathBuf> {
     let mut candidates = Vec::new();
     if let Some(parent) = root.parent() {
         candidates.push(parent.join("Python").join("TexTeller"));
     }
     candidates.extend(legacy_tex_roots(root));
+    candidates.extend(tex_root_home_candidates());
     candidates.push(tex_root_fallback());
     candidates
 }
@@ -114,9 +162,7 @@ impl Settings {
             } else {
                 String::new()
             },
-            ocr_python: python_in_venv(&root.join("sidecar").join(".venv"))
-                .to_string_lossy()
-                .to_string(),
+            ocr_python: ocr_python_default(root).to_string_lossy().to_string(),
             // On macOS, preload only when a TexTeller interpreter is present.
             preload_formula: cfg!(windows) || formula_python.is_file(),
         }

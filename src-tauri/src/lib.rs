@@ -11,7 +11,7 @@ mod toast;
 mod workers;
 
 use serde::Serialize;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
 use tauri::{AppHandle, Manager};
@@ -56,16 +56,33 @@ pub struct AppState {
     pub hotkey_busy: std::sync::atomic::AtomicBool,
 }
 
-fn resolve_root() -> PathBuf {
+fn is_sidecar_root(path: &Path) -> bool {
+    path.join("sidecar").join("ocr_worker.py").is_file()
+}
+
+fn resolve_root(app: &tauri::AppHandle) -> PathBuf {
     if let Ok(value) = std::env::var("SCANSCAN_HOME") {
         let path = PathBuf::from(value);
-        if path.join("sidecar").join("ocr_worker.py").is_file() {
+        if is_sidecar_root(&path) {
             return path;
+        }
+    }
+    // A bundled .app carries sidecar/ under Contents/Resources. Probe the remapped
+    // layout and the _up_ layout used by relative resource declarations.
+    if cfg!(target_os = "macos") {
+        if let Ok(resource_dir) = app.path().resource_dir() {
+            if is_sidecar_root(&resource_dir) {
+                return resource_dir;
+            }
+            let up = resource_dir.join("_up_");
+            if is_sidecar_root(&up) {
+                return up;
+            }
         }
     }
     if let Ok(exe) = std::env::current_exe() {
         for ancestor in exe.ancestors() {
-            if ancestor.join("sidecar").join("ocr_worker.py").is_file() {
+            if is_sidecar_root(ancestor) {
                 return ancestor.to_path_buf();
             }
         }
@@ -193,7 +210,7 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(shortcut_plugin)
         .setup(|app| {
-            let root = resolve_root();
+            let root = resolve_root(app.handle());
             let config_dir = app.path().app_config_dir()?;
             let log_dir = config_dir.join("logs");
             let _ = std::fs::create_dir_all(&log_dir);

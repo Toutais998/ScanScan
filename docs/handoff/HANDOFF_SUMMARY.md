@@ -1,84 +1,99 @@
-# HANDOFF_SUMMARY · ScanScan macOS TexTeller 集成交接
+# HANDOFF_SUMMARY · 双仓库维护与 `.app` 自包含打包
 
 > 生成时间：2026-12-04（Asia/Shanghai）
-> 上一里程碑：`27aa694`（macOS 跨平台移植，文本/表格已通）
-> 本次目标：把本机 TexTeller 接入 macOS，打通公式识别，并保持 Windows 零回归
+> 上一里程碑：`76795fe`（macOS 集成 TexTeller 公式识别）
+> 本轮目标：① 清理 TexTeller 仓库冗余产物；② 把 ScanScan `sidecar` 打包进 `.app` 实现独立运行
 
 ## 1. 结论
 
 | 目标 | 状态 | 证据 |
 | --- | --- | --- |
-| 本机 TexTeller 可用性验证 | ✅ | Python 3.14.10 venv + torch 2.14.0（MPS 可用）+ texteller 1.0.2；权重在 HF 缓存 |
-| 独立冒烟（CPU/MPS × beams） | ✅ | MPS beams=4：加载 7.8 s / 推理 6.7 s，LaTeX 全对；CPU 11.1 s |
-| 离线加载（无网络） | ✅ | `SCANSCAN_TEXTELLER_MODEL` 留空 → `load_model(None)` 走 HF 缓存，7.6 s |
-| worker 协议冒烟 | ✅ | `ready device=mps deviceName=Apple Silicon (MPS)` + 正确 LaTeX，5.58 s |
-| Rust 构建 | ✅ | `cargo check` 0 error / 0 warning |
-| 前端构建 | ✅ | `npm run build` 通过 |
-| `.app` 重建 + 签名 + 安装 | ✅ | `codesign --verify --deep --strict` 通过，已覆盖 `/Applications/ScanScan.app` |
-| 应用级端到端 | ✅ | UI 粘贴公式图 → 识别 → LaTeX 正确 + KaTeX 预览 + 底部 `MPS · TexTeller / 4952 ms` |
-| 缺 TexTeller 时不误报 | ✅ | 解释器缺失 → 公式状态 `unavailable`，标题栏保持「服务就绪」 |
-| Windows 零回归 | ✅ | `tauri.conf.json`、`native_ocr.rs`、`Cargo.toml`、全部 Win32 分支均未改动 |
-| 只读回归审计（T103） | ✅ | A1–A10 中 8 项 PASS；A3 发现的 Windows 缺省值差异已修复并重建；A4 为设计预期（preload 关闭 → `idle`，非 `error`） |
+| TexTeller 目录清理 | ✅ | 删除 32 MB `texteller-launch.log`、`.DS_Store`、12 个 `__pycache__`（324 KB）；无可删的 `.app/.dmg/dist/build/*.spec` |
+| `.venv` 保护 | ✅ | 清理前后同为 1,648,704 KB；`import texteller, torch` 正常 |
+| HF 缓存保护 | ✅ | `~/.cache/huggingface/hub/models--OleehyO--TexTeller` 仍为 1.1 GB，未触碰 |
+| 终端推理冒烟 | ✅ | 加载 8.21 s，MPS 推理 5.12 s，LaTeX 全对（`SMOKE_RESULT PASS`） |
+| Web UI 启停 | ✅ | HTTP **200**，停止后 `ORPHANS=0`、`PORT_LISTEN=0` |
+| TexTeller README | ✅ | 新增「🧹 本地维护说明（简体中文）」：目录布局、终端用法、Web UI、HF 离线缓存 |
+| TexTeller Git | ➖ | **该目录不是 Git 仓库**，无 `.git`/`.gitignore`，故按约定不做提交 |
+| ScanScan 资源打包 | ✅ | `.app` 14.42 MiB，`Contents/Resources/sidecar/{ocr_worker.py,formula_worker.py,requirements.txt,models/slanet-plus.onnx}`，无 `.venv` |
+| `resolve_root()` | ✅ | `SCANSCAN_HOME` → `resource_dir` → `resource_dir/_up_` → 可执行文件祖先 → `CARGO_MANIFEST_DIR` |
+| 独立运行测试 | ✅ | 仓库 `sidecar` 改名期间：文本热键 PASS、表格 5×4 PASS（763 ms）、公式 MPS PASS（9134 ms） |
+| 仓库还原 | ✅ | `sidecar.bak` → `sidecar`，`.venv` 可执行、Git 工作区正常 |
+| Windows 零回归 | ✅ | `tauri.conf.json`、`native_ocr.rs`、`Cargo.toml` 逐字节未改；Windows 分支与默认路径保持 |
 | 中文提交 | ✅ | 见 `git log -1` |
 
 ## 2. 关键实现
 
-### 2.1 Python worker（`sidecar/formula_worker.py`）
+### 2.1 资源打包（仅 macOS 叠加配置）
 
-- 模型来源：`SCANSCAN_TEXTELLER_MODEL` **留空 = 使用 TexTeller 库默认仓库（`OleehyO/TexTeller`）的 HuggingFace 离线缓存**；非空且为目录 = 本地模型；否则发出中文 `fatal` 并退出（附修复提示）。
-- 设备选择：`SCANSCAN_TEXTELLER_DEVICE` ∈ {`auto`,`cuda`,`mps`,`cpu`}，默认 `auto` = CUDA → MPS → CPU；`ready` 与每个结果都回传实际设备。
-- 错误提示：MPS 下失败会附加「可设 `SCANSCAN_TEXTELLER_DEVICE=cpu` 强制 CPU」。
-- `beams` 保持 4（实测 beams=1 会把 `-\infty` 读错）。
+`src-tauri/tauri.macos.conf.json` 使用 **map 形式** `bundle.resources`：
 
-### 2.2 Rust 侧
+```json
+"resources": {
+  "../sidecar/ocr_worker.py": "sidecar/ocr_worker.py",
+  "../sidecar/formula_worker.py": "sidecar/formula_worker.py",
+  "../sidecar/requirements.txt": "sidecar/requirements.txt",
+  "../sidecar/models": "sidecar/models"
+}
+```
 
-| 文件 | 改动 |
+map 形式会把目标路径重映射，因此产物是 `Resources/sidecar/...` 而不是 `Resources/_up_/sidecar/...`；Rust 侧仍同时兼容两种布局。`tauri.conf.json`（Windows）未改动。
+
+### 2.2 路径解析与外部运行时
+
+| 项 | 逻辑 |
 | --- | --- |
-| `settings.rs` | 新增 `tex_root_candidates` / `tex_root_default` / `legacy_tex_roots` / `is_legacy_tex_path`；探测顺序 `<root>/../Python/TexTeller`（macOS）→ `<root>/../../Python/TexTeller`（Windows）→ `~/TexTeller` → 平台兜底；`formula_model_dir` 仅在存在 `hf_texteller` 时填写，否则留空；`preload_formula` = `cfg!(windows) \|\| 解释器存在`；旧版错误路径自动迁移 |
-| `workers.rs` | `ensure()` 在公式解释器缺失时置 `unavailable` 并返回中文错误（不再拉起进程、不再置 `error`）；透传 `SCANSCAN_TEXTELLER_DEVICE` |
-| `commands.rs` | `restart_workers` 改为读取用户保存的 `preload_formula`（原为硬编码 `true`） |
+| `resolve_root(app)` | `SCANSCAN_HOME`（校验 `sidecar/ocr_worker.py`）→ `resource_dir` → `resource_dir/_up_` → 可执行文件祖先 → 编译期 `CARGO_MANIFEST_DIR` |
+| OCR 解释器（macOS） | `SCANSCAN_OCR_PYTHON` → `<root>/sidecar/.venv/bin/python3` → `~/.scanscan/sidecar-venv/bin/python3` |
+| OCR 解释器（Windows） | 仍为 `<root>/sidecar/.venv/Scripts/python.exe`，逐字节保持 |
+| TexTeller 根目录（macOS） | 原有仓库相对布局 + `$HOME/Desktop/Code/Python/TexTeller`、`$HOME/Code/...`、`$HOME/Projects/...`、`$HOME/TexTeller` |
 
-### 2.3 前端
+外部运行时准备（一次性）：
 
-- `SettingsDrawer.tsx`：路径占位符按平台显示（macOS `…/bin/python3`、模型目录提示「留空则使用 HuggingFace 本地缓存」）。
-- `ResultPane.tsx`：设备标签三态映射 `GPU · CUDA` / `MPS` / `CPU`；底部元信息显示 `MPS · TexTeller`。
+```bash
+mkdir -p ~/.scanscan && cp -a sidecar/.venv ~/.scanscan/sidecar-venv
+```
 
-## 3. 验证数据
+## 3. 验证证据
 
 ```text
-# 独立冒烟（TexTeller venv）
-MODEL_LOAD_SECONDS 7.78
-DEVICE mps  BEAMS 4 OK 6.73s LATEX \[\int_{- \infty}^{ \infty}e^{-x^{2}}dx= \sqrt{ \pi}, ...\]
+# TexTeller 终端冒烟
+MODEL_LOAD_SECONDS 8.21
+DEVICE mps INFER_SECONDS 5.12
+LATEX \[\int_{- \infty}^{ \infty}e^{-x^{2}}dx= \sqrt{ \pi}, \sum_{n=1}^{ \infty} \frac{1}{n^{2}}= \frac{ \pi^{2}}{6}\]
+SMOKE_RESULT PASS
 
-# 离线默认仓库（HF_HUB_OFFLINE=1）
-DEFAULT_REPO_LOAD_OK 7.59s NETWORK_NEEDED=false
-INFER mps 5.30s
+# TexTeller Web UI
+HTTP_STATUS=200
+ORPHANS=0
+PORT_LISTEN=0
 
-# 新 worker（空模型目录 + 自动设备）
-{"type": "ready", "device": "mps", "deviceName": "Apple Silicon (MPS)", "initMs": 10400}
-{"id": 1, "ok": true, "latex": "\\int_{- \\infty}^{ \\infty}...", "device": "mps", "ms": 5576}
-
-# 应用级（截图实测）
-识别结果 → LaTeX 正确；KaTeX 预览正确；底部 MPS · TexTeller / 4952 ms；标题栏 服务就绪
+# ScanScan 独立运行（仓库 sidecar 已改名为 sidecar.bak）
+98189 ~/.scanscan/sidecar-venv/bin/python3 -u /Applications/ScanScan.app/Contents/Resources/sidecar/ocr_worker.py
+98190 ...Python -u /Applications/ScanScan.app/Contents/Resources/sidecar/formula_worker.py
+[RapidTable] Using /Applications/ScanScan.app/Contents/Resources/sidecar/models/slanet-plus.onnx
+TEXT_RESULT: PASS            # 全局热键 → 剪贴板「星野科技有限公司・采购验收单…」
+表格：5 行 × 4 列，763 ms     # 单元格全对
+公式：MPS · TexTeller，9134 ms # LaTeX 与 KaTeX 预览正确
 ```
 
 ## 4. 已知限制
 
-1. **模型依赖 HuggingFace 缓存**：若清理 `~/.cache/huggingface`，公式识别会失败；重新联网下载或在设置中指向本地 `hf_texteller` 目录即可。
-2. **macOS 最长约 10 s 首次加载**：模型常驻，二次请求无加载开销；识别约 5–7 s/张。
-3. **MPS 无自动 CPU 回退**：`img2latex` 会原地移动模型，失败迁移可能留下混合设备状态，故不实现进程内回退；需手动设 `SCANSCAN_TEXTELLER_DEVICE=cpu` 并以新 worker 重试。
-4. **sidecar 与 TexTeller 仍未打包进 `.app`**：`.app` 依赖本机 checkout（编译期 `CARGO_MANIFEST_DIR`），移动仓库需设 `SCANSCAN_HOME`。
-5. **ad-hoc 签名**：本机可用，分发需 Developer ID + 公证。
-6. **Windows 未实机复编**：Windows 侧以「配置/源码未改动 + 只读审计」保证。
+1. **Python 运行时仍是外部依赖**：`~/.scanscan/sidecar-venv` 与 TexTeller venv/HF 缓存不在包内；换机需重新准备（可用 `SCANSCAN_OCR_PYTHON` / 设置覆盖）。
+2. **资源是构建快照**：修改 `sidecar/*.py` 后必须重新构建并覆盖 `/Applications/ScanScan.app` 才生效。
+3. **外部 venv 不是可移植 venv**：其 `bin/python3` 指向本机 uv CPython，仅同机可用；换机请用 `uv venv` 重建。
+4. **已保存的设置会覆盖默认探测**：`settings.json` 一旦写入绝对路径（用户改过任意设置），仓库改名后需清空该文件或在设置中重选解释器。
+4. **ad-hoc 签名**：本机可用，跨机分发需 Developer ID + 公证。
+5. **Windows 未实机复编**：仍以「配置/源码未改动 + 只读审计」保证。
 
 ## 5. 回滚方式
 
 ```bash
+# ScanScan
 git revert <本次提交哈希>
-# 或仅回滚本轮：
-git checkout 27aa694 -- sidecar/formula_worker.py src-tauri/src/settings.rs \
-  src-tauri/src/workers.rs src-tauri/src/commands.rs \
-  src/components/SettingsDrawer.tsx src/components/ResultPane.tsx
+# 或仅回滚本轮
+git checkout 76795fe -- src-tauri/tauri.macos.conf.json src-tauri/src/lib.rs src-tauri/src/settings.rs
+# TexTeller（非 Git 仓库）：清理项均为可再生成的缓存/日志，无需回滚
 ```
 
-回滚后 macOS 公式功能回到「未配置」状态，文本/表格不受影响。
+回滚后 `.app` 会重新依赖 checkout 的 `sidecar/`，功能不受影响。

@@ -105,8 +105,8 @@ ScanScan/
 ├─ index.html                 # main window
 ├─ toast.html                 # toast window
 ├─ src/                       # React + CSS
-├─ sidecar/                   # Python workers + requirements + .venv (gitignored)
-├─ src-tauri/                 # Cargo, tauri.conf.json, Rust modules, icons
+├─ sidecar/                   # Python workers + requirements + models + .venv (gitignored)
+├─ src-tauri/                 # Cargo, tauri.conf.json, tauri.macos.conf.json, Rust modules, icons
 └─ assets/                    # sample images
 ```
 
@@ -122,6 +122,12 @@ ScanScan/
 Screen-region screenshot capture, PDF import, batch queue, cloud APIs, auto-update, code signing, MSI installer packaging (documented as follow-up), Linux.
 
 > **2026-12-04 update: macOS is no longer a non-goal.** The macOS port (arm64 `aarch64-apple-darwin`, `.app` bundle, ad-hoc signed) is implemented. Windows behaviour is preserved; macOS-only bundle settings live in `src-tauri/tauri.macos.conf.json`. See [`docs/handoff/HANDOFF_SUMMARY.md`](handoff/HANDOFF_SUMMARY.md) and `AGENTS.md` §4 for the cross-platform guardrails.
+
+### 9.1 macOS self-contained bundle (2026-12-04)
+
+- `src-tauri/tauri.macos.conf.json` declares a map-form `bundle.resources` so the sidecar **code and model** land in `Contents/Resources/sidecar/` (map form avoids the `_up_` segment that `../` array entries produce).
+- `resolve_root()` probes `SCANSCAN_HOME` -> `resource_dir` -> `resource_dir/_up_` -> executable ancestry -> compile-time `CARGO_MANIFEST_DIR`. The bundled app therefore runs without the checkout.
+- Python runtimes remain external by design: OCR interpreter = `SCANSCAN_OCR_PYTHON` or `<root>/sidecar/.venv` or `~/.scanscan/sidecar-venv`; TexTeller venv + `~/.cache/huggingface` are discovered from `$HOME` candidates. Nothing heavyweight is copied into the bundle (14.4 MB total).
 
 ## 10. Environment facts (verified 2026-12-02)
 - Windows, AMD Ryzen 7 5800X, RTX 3070 8 GB, WebView2 158, VS Community at `D:\Code\VisualStudio_Community` with MSVC 14.52; Rust 1.98.1 MSVC.
