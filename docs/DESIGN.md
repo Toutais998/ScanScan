@@ -117,7 +117,9 @@ ScanScan/
 6. Settings persist across restart; OCR worker status is visible; killing the worker recovers on next request.
 
 ## 9. Non-goals (v1)
-Screen-region screenshot capture, PDF import, batch queue, cloud APIs, auto-update, code signing, MSI installer packaging (documented as follow-up), macOS/Linux.
+Screen-region screenshot capture, PDF import, batch queue, cloud APIs, auto-update, code signing, MSI installer packaging (documented as follow-up), Linux.
+
+> **2026-12-04 update: macOS is no longer a non-goal.** The macOS port (arm64 `aarch64-apple-darwin`, `.app` bundle, ad-hoc signed) is implemented. Windows behaviour is preserved; macOS-only bundle settings live in `src-tauri/tauri.macos.conf.json`. See [`docs/handoff/HANDOFF_SUMMARY.md`](handoff/HANDOFF_SUMMARY.md) and `AGENTS.md` §4 for the cross-platform guardrails.
 
 ## 10. Environment facts (verified 2026-12-02)
 - Windows, AMD Ryzen 7 5800X, RTX 3070 8 GB, WebView2 158, VS Community at `D:\Code\VisualStudio_Community` with MSVC 14.52; Rust 1.98.1 MSVC.

@@ -1,9 +1,80 @@
+# ──────────────────────────────────────────────────────────────
+# ScanScan · .gitignore
+# Keep the working tree source-only: no build output, no caches,
+# no platform packaging artifacts, no agent handoff packets.
+# ──────────────────────────────────────────────────────────────
+
+# ---- Dependencies ----
 node_modules/
-dist/
-src-tauri/target/
+.venv/
 sidecar/.venv/
+vendor/
+
+# ---- Frontend build output (Vite / tsc) ----
+dist/
+dist-ssr/
+.vite/
+*.tsbuildinfo
+
+# ---- Rust / Tauri build output ----
+target/
+src-tauri/target/
+src-tauri/gen/schemas/
+
+# ---- Python ----
 __pycache__/
-*.pyc
-.ai_handoff/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# ---- Windows build artifacts ----
+*.exe
+*.msi
+*.msix
+*.pdb
+*.dll
+*.lib
+*.exp
+*.ilk
+*.obj
+*.nupkg
+x64/
+Release/
+Debug/
+.vs/
+*.vsidx
+Thumbs.db
+desktop.ini
+
+# ---- macOS build artifacts ----
+*.app
+*.dmg
+*.pkg
+*.dSYM/
+DerivedData/
+*.xcuserstate
+xcuserdata/
+.DS_Store
+._*
+.Spotlight-V100/
+.Trashes/
+
+# ---- Editor / OS noise ----
+.idea/
+.vscode/
+*.swp
+*.swo
+*~
+*.orig
+*.rej
+
+# ---- Logs, temp, local runtime state ----
 *.log
+logs/
 .temp/
+tmp/
+
+# ---- Cross-agent handoff packets (local only) ----
+.ai_handoff/

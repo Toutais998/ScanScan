@@ -36,6 +36,28 @@ fn default_theme() -> String {
     "dark".to_string()
 }
 
+#[cfg(windows)]
+fn python_in_venv(venv: &Path) -> PathBuf {
+    venv.join("Scripts").join("python.exe")
+}
+
+#[cfg(not(windows))]
+fn python_in_venv(venv: &Path) -> PathBuf {
+    venv.join("bin").join("python3")
+}
+
+#[cfg(windows)]
+fn tex_root_fallback() -> PathBuf {
+    PathBuf::from(r"D:\Code\Project\Python\TexTeller")
+}
+
+#[cfg(not(windows))]
+fn tex_root_fallback() -> PathBuf {
+    std::env::var_os("HOME")
+        .map(|home| PathBuf::from(home).join("TexTeller"))
+        .unwrap_or_else(|| PathBuf::from("TexTeller"))
+}
+
 impl Settings {
     pub fn defaults(root: &Path) -> Self {
         let tex_root = root
@@ -43,30 +65,25 @@ impl Settings {
             .and_then(|p| p.parent())
             .map(|p| p.join("Python").join("TexTeller"))
             .filter(|p| p.exists())
-            .unwrap_or_else(|| PathBuf::from(r"D:\Code\Project\Python\TexTeller"));
+            .unwrap_or_else(tex_root_fallback);
         Self {
             auto_copy: true,
             text_engine: default_text_engine(),
             table_delimiter: default_delimiter(),
             theme: default_theme(),
-            formula_python: tex_root
-                .join(".venv")
-                .join("Scripts")
-                .join("python.exe")
+            formula_python: python_in_venv(&tex_root.join(".venv"))
                 .to_string_lossy()
                 .to_string(),
             formula_model_dir: tex_root
                 .join("hf_texteller")
                 .to_string_lossy()
                 .to_string(),
-            ocr_python: root
-                .join("sidecar")
-                .join(".venv")
-                .join("Scripts")
-                .join("python.exe")
+            ocr_python: python_in_venv(&root.join("sidecar").join(".venv"))
                 .to_string_lossy()
                 .to_string(),
-            preload_formula: true,
+            // Windows ships a TexTeller deployment; macOS has none by default, so do not
+            // preload it there (a failed preload would surface as a false "service error").
+            preload_formula: cfg!(windows),
         }
     }
 

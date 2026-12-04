@@ -1,9 +1,12 @@
 use crate::AppState;
 use serde::Serialize;
+#[cfg(windows)]
 use std::ffi::c_void;
 use std::sync::atomic::Ordering;
 use tauri::{AppHandle, Emitter, Manager};
+#[cfg(windows)]
 use windows::Win32::Foundation::RECT;
+#[cfg(windows)]
 use windows::Win32::UI::WindowsAndMessaging::{
     GetForegroundWindow, GetWindowLongPtrW, SetForegroundWindow, SetWindowLongPtrW,
     SystemParametersInfoW, GWL_EXSTYLE, SPI_GETWORKAREA, SYSTEM_PARAMETERS_INFO_UPDATE_FLAGS,
@@ -19,7 +22,8 @@ pub struct ToastPayload {
     pub theme: String,
 }
 
-fn work_area() -> Option<(i32, i32, i32, i32)> {
+#[cfg(windows)]
+fn work_area(_window: &tauri::WebviewWindow) -> Option<(i32, i32, i32, i32)> {
     unsafe {
         let mut rect = RECT::default();
         SystemParametersInfoW(
@@ -33,6 +37,25 @@ fn work_area() -> Option<(i32, i32, i32, i32)> {
     }
 }
 
+#[cfg(not(windows))]
+fn work_area(window: &tauri::WebviewWindow) -> Option<(i32, i32, i32, i32)> {
+    let monitor = window
+        .current_monitor()
+        .ok()
+        .flatten()
+        .or_else(|| window.primary_monitor().ok().flatten())?;
+    let area = monitor.work_area();
+    let pos = area.position;
+    let size = area.size;
+    Some((
+        pos.x,
+        pos.y,
+        pos.x + size.width as i32,
+        pos.y + size.height as i32,
+    ))
+}
+
+#[cfg(windows)]
 fn make_no_activate(window: &tauri::WebviewWindow) {
     if let Ok(hwnd) = window.hwnd() {
         unsafe {
@@ -41,6 +64,13 @@ fn make_no_activate(window: &tauri::WebviewWindow) {
             SetWindowLongPtrW(hwnd, GWL_EXSTYLE, next);
         }
     }
+}
+
+#[cfg(not(windows))]
+fn make_no_activate(window: &tauri::WebviewWindow) {
+    let _ = window.set_visible_on_all_workspaces(true);
+    let _ = window.set_focusable(false);
+    let _ = window.set_ignore_cursor_events(true);
 }
 
 pub fn show(app: &AppHandle, title: &str, subtitle: Option<&str>, kind: &str) {
@@ -54,7 +84,7 @@ pub fn show(app: &AppHandle, title: &str, subtitle: Option<&str>, kind: &str) {
         .map(|s| s.theme.clone())
         .unwrap_or_else(|_| "dark".into());
 
-    if let Some((_, _, right, bottom)) = work_area() {
+    if let Some((_, _, right, bottom)) = work_area(&window) {
         if let Ok(size) = window.outer_size() {
             let scale = window.scale_factor().unwrap_or(1.0);
             let margin = (16.0 * scale) as i32;
@@ -71,10 +101,12 @@ pub fn show(app: &AppHandle, title: &str, subtitle: Option<&str>, kind: &str) {
         theme,
     };
     make_no_activate(&window);
+    #[cfg(windows)]
     let previous_foreground = unsafe { GetForegroundWindow() };
     let _ = window.emit("toast:show", payload);
     let _ = window.set_always_on_top(true);
     let _ = window.show();
+    #[cfg(windows)]
     if let Ok(hwnd) = window.hwnd() {
         if !previous_foreground.0.is_null() && previous_foreground.0 != hwnd.0 {
             unsafe {

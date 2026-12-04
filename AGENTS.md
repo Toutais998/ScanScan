@@ -4,25 +4,34 @@ Guidance for AI agents and humans working in this repository. Read this file fir
 
 ## 1. Project overview
 
-ScanScan is a local-only Windows 11 desktop OCR workbench. It recognizes:
+ScanScan is a local-only desktop OCR workbench for **Windows 11 and macOS**. It recognizes:
 
-- **Text** from screenshots/images, auto-copies to the Windows clipboard, and shows a 3-second toast with a progress bar.
-- **Formulas** from images to LaTeX through the locally deployed TexTeller model.
+- **Text** from screenshots/images, auto-copies to the system clipboard, and shows a 3-second toast with a progress bar.
+- **Formulas** from images to LaTeX through a locally deployed TexTeller model.
 - **Tables** from cropped images, editable in a grid, exported as TXT (configurable delimiter, default `|`) or XLSX.
 
-The app is built with **Tauri 2 + Rust** (native shell, clipboard, tray, global hotkey, XLSX, Windows OCR) and **React 19 + TypeScript + Vite** (UI). Recognition runs in long-lived Python sidecars: RapidOCR + RapidTable for text/tables, and TexTeller + PyTorch CUDA for formulas.
+The app is built with **Tauri 2 + Rust** (native shell, clipboard, tray, global hotkey, XLSX, Windows OCR) and **React 19 + TypeScript + Vite** (UI). Recognition runs in long-lived Python sidecars: RapidOCR + RapidTable for text/tables, and TexTeller + PyTorch for formulas.
 
 Everything is offline at runtime. Do not add telemetry, cloud OCR, login, or network calls.
 
 ## 2. Verified environment facts
+
+### Windows 11 x64 (original target)
 
 - Windows 11 x64, AMD Ryzen 7 5800X, NVIDIA RTX 3070 8 GB, WebView2 158.x.
 - Rust 1.98+ MSVC (`x86_64-pc-windows-msvc`).
 - Visual Studio Community is installed at `D:\Code\VisualStudio_Community`; MSVC 14.52. `vcvars64.bat` is at `D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat`.
 - Node.js 24.20, npm available.
 - System Python is 3.14. The sidecar must use Python **3.13** (`py -3.13`); the TexTeller venv is Python 3.13.15 with torch 2.14.0+cu126.
-- TexTeller lives at `D:\Code\Project\Python\TexTeller` with `.venv` and `hf_texteller` (~1.1 GB). It is the user’s existing deployment; do not recreate or upgrade its packages casually.
+- TexTeller lives at `D:\Code\Project\Python\TexTeller` with `.venv` and `hf_texteller` (~1.1 GB). It is the user's existing deployment; do not recreate or upgrade its packages casually.
 - Windows OCR language packs present: zh-cn, en-us, de-de.
+
+### macOS (port target)
+
+- macOS 27.2.1 arm64, Apple Silicon; Xcode Command Line Tools at `/Library/Developer/CommandLineTools`.
+- Rust 1.98.1 `aarch64-apple-darwin`; Node.js 26.13.1 / npm 11.20.0.
+- Sidecar venv: `uv venv --python 3.13 sidecar/.venv` (CPython 3.13.18) + `uv pip install -r sidecar/requirements.txt`; onnxruntime 1.32.0 arm64 verified.
+- No TexTeller deployment on macOS yet; formula mode degrades gracefully, text/table are fully verified.
 
 ## 3. Repository layout
 
@@ -34,15 +43,20 @@ ScanScan/
 ├─ docs/DESIGN.md                design spec and IPC contract
 ├─ docs/research/                OCR selection research
 ├─ docs/reviews/                 independent review reports
+├─ docs/handoff/                 cross-platform migration handoff (Chinese)
 ├─ .ai_handoff/                  cross-agent handoff packets (gitignored)
 ├─ index.html / toast.html       Vite multi-page entries
 ├─ src/                          React app, components, icons, styles
 ├─ src-tauri/                    Cargo/Tauri app, config, icons, capabilities
+│  ├─ tauri.conf.json            Windows/general config — DO NOT change for macOS
+│  └─ tauri.macos.conf.json      macOS-only overlay (bundle.active, .app target, .icns)
 ├─ sidecar/                      ocr_worker.py, formula_worker.py, requirements, models
 ├─ assets/samples/               Chinese text/table/formula smoke-test images
 ├─ scripts/                      build icons + smoke/E2E scripts
 └─ screenshots/                  actual UI screenshots from E2E runs
 ```
+
+Root documentation whitelist: only `README*`, `AGENTS*`, and `File_Scan*` may live in the repository root. Any other documentation belongs under `docs/`.
 
 Key backend modules:
 
@@ -51,13 +65,28 @@ Key backend modules:
 | `src-tauri/src/lib.rs` | Tauri builder, app state, tray, global shortcut, diagnostics, window close behavior |
 | `src-tauri/src/commands.rs` | invoke commands, text/formula/table orchestration, auto-copy + toast |
 | `src-tauri/src/workers.rs` | Python process manager, JSONL protocol, restart, temp images, status |
-| `src-tauri/src/native_ocr.rs` | Windows.Media.Ocr via `windows` 0.62 (BGRA bitmap, zh-first language choice, normalisation) |
-| `src-tauri/src/toast.rs` | toast window placement, `WS_EX_NOACTIVATE`, focus restore, 3 s auto-hide |
-| `src-tauri/src/settings.rs` | settings JSON defaults/load/save |
+| `src-tauri/src/native_ocr.rs` | Windows.Media.Ocr via `windows` 0.62 (BGRA bitmap, zh-first language choice, normalisation) — **Windows only** |
+| `src-tauri/src/native_ocr_stub.rs` | non-Windows stand-in for `native_ocr`: same API, always `Err` |
+| `src-tauri/src/toast.rs` | toast window placement, `WS_EX_NOACTIVATE` (Win32) / focusable-off (macOS), 3 s auto-hide |
+| `src-tauri/src/settings.rs` | settings JSON defaults/load/save, platform-aware venv Python paths |
 | `src-tauri/src/images.rs` | clipboard/file images, PNG + preview data URL, in-memory store |
 | `src-tauri/src/export.rs` | TXT and formatted XLSX save dialogs |
 
-## 4. Build and run
+## 4. Cross-platform guardrails (mandatory)
+
+1. **Never put a Windows-only dependency in `[dependencies]`.** OS-specific crates go under `[target.'cfg(windows)'.dependencies]` (the `windows` crate lives there today).
+2. **Never call a Win32/WinRT API outside a `#[cfg(windows)]` block.** Existing pattern: `toast.rs` splits `work_area` / `make_no_activate` / foreground restore per platform; `workers.rs` splits `taskkill` vs `kill -9` and `CREATE_NO_WINDOW`; `commands.rs` splits `GetClipboardSequenceNumber`.
+3. **Keep module APIs identical across platforms.** `native_ocr` is swapped by `#[cfg]` + `#[path = "native_ocr_stub.rs"]`; callers in `commands.rs`/`lib.rs` must never need edits.
+4. **Windows behaviour is the contract.** Any change touching a Win32 branch must preserve the exact calls, flags, and ordering. Prefer adding a `#[cfg(not(windows))]` sibling over refactoring shared code.
+5. **Do not change `src-tauri/tauri.conf.json` to support macOS.** Put macOS-only bundle settings in `src-tauri/tauri.macos.conf.json` and build with `--config`. `bundle.active` MUST stay `false` in the base config.
+6. **Do not add a CLI-managed Tauri feature to `Cargo.toml`.** `tauri-build` validates the `tauri` feature allowlist against `tauri.conf.json` on every build; mismatches fail both platforms. In particular `macos-private-api` is a no-op since Tauri 2.12.1 and must not be declared.
+7. **Platform path rules:** venv interpreters are `Scripts/python.exe` on Windows and `bin/python3` on macOS (`settings.rs::python_in_venv`); temp-dir fallbacks are `C:\ProgramData\ScanScan\tmp` and `/tmp/scanscan`; never hardcode `D:\` defaults outside `#[cfg(windows)]`.
+8. **Build out of tree.** Use `CARGO_TARGET_DIR=/tmp/scanscan-target` for macOS builds so no `target/` or `bundle/` residue lands in the repository.
+9. **Bundle identifier** is `com.scanscan.desktop` and must stay stable on both platforms; the macOS bundle needs `icons/icon.icns`.
+
+## 5. Build and run
+
+### Windows
 
 Always build the Rust side inside an MSVC environment:
 
@@ -66,10 +95,29 @@ $bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
 cmd /c "call `"$bat`" >nul 2>&1 && npm run tauri build"
 ```
 
-- Release output: `src-tauri/target/release/scanscan.exe` (bundle.active is false; no installer yet).
+- Release output: `src-tauri/target/release/scanscan.exe` (bundle.active is false on Windows; no installer yet).
 - Debug output: `src-tauri/target/debug/scanscan.exe`.
 - Frontend only: `npm run build` (runs `tsc --noEmit` then Vite).
 - Dev: `npm run tauri dev` from a vcvars-initialized shell.
+
+### macOS
+
+```bash
+npm install
+uv venv --python 3.13 sidecar/.venv
+uv pip install --python sidecar/.venv/bin/python3 -r sidecar/requirements.txt
+
+CARGO_TARGET_DIR=/tmp/scanscan-target \
+  npm run tauri build -- --config src-tauri/tauri.macos.conf.json
+
+codesign --force --deep --sign - "/tmp/scanscan-target/release/bundle/macos/ScanScan.app"
+cp -R "/tmp/scanscan-target/release/bundle/macos/ScanScan.app" /Applications/
+open "/Applications/ScanScan.app"
+```
+
+- `tauri build` runs `beforeBuildCommand` (`npm run build`), so `dist/` is regenerated; delete it afterwards to keep the tree clean.
+- The `.app` resolves the sidecar through `resolve_root()`: `SCANSCAN_HOME` -> executable ancestry -> compile-time `CARGO_MANIFEST_DIR`. When installed in `/Applications` it still points at this checkout. Set `SCANSCAN_HOME` to relocate it.
+- Ad-hoc signed builds are local-only; distribution needs Developer ID + notarization.
 
 ### Sidecar setup
 
@@ -77,18 +125,18 @@ cmd /c "call `"$bat`" >nul 2>&1 && npm run tauri build"
 pwsh -ExecutionPolicy Bypass -File .\sidecar\setup_sidecar.ps1
 ```
 
-Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-table==3.0.2`, `tqdm`, preloads/copies `sidecar\models\slanet-plus.onnx`, and warms RapidOCR. First run needs network; runtime recognition is offline.
+Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-table==3.0.2`, `tqdm`, keeps `sidecar\models\slanet-plus.onnx`, and warms RapidOCR. First run needs network; runtime recognition is offline.
 
-## 5. Runtime architecture and invariants
+## 6. Runtime architecture and invariants
 
 - Frontend calls Rust with Tauri `invoke`. Images are stored in a Rust `ImageStore` keyed by UUID. Frontend receives a resized preview data URL; recognition never re-uploads large base64 images.
-- Rust writes the original PNG to an **ASCII temp path** (`%TEMP%\scanscan\<uuid>.png`, fallback `C:\ProgramData\ScanScan\tmp`) before calling Python. Python/OpenCV is unreliable on CJK paths. The temp file is deleted after every request.
+- Rust writes the original PNG to an **ASCII temp path** (`%TEMP%\scanscan\<uuid>.png`, fallback `C:\ProgramData\ScanScan\tmp`; macOS `/tmp/scanscan`) before calling Python. Python/OpenCV is unreliable on CJK paths. The temp file is deleted after every request.
 - Python workers are long-lived and speak **one JSON object per line** on stdin/stdout. Requests carry an incrementing numeric `id`; responses echo it; `{"type":"ready",...}` is the startup handshake. Do not print anything except protocol JSON to stdout. Worker logs go to `SCANSCAN_WORKER_LOG`.
 - RapidTable uses the vendored model at `sidecar/models/slanet-plus.onnx`; if missing, RapidTable would download it on first use, breaking offline. Keep the model committed/present.
-- Settings default text engine is **`rapid`** (RapidOCR). Windows OCR is opt-in (`native`). Either engine auto-falls back to the other on error/empty output; do not remove the fallback.
+- Settings default text engine is **`rapid`** (RapidOCR). Windows OCR is opt-in (`native`). Either engine auto-falls back to the other on error/empty output; on macOS the native engine always errors and RapidOCR takes over. Do not remove the fallback.
 - Text auto-copy is performed in Rust and the success toast is shown from Rust. The global hotkey always copies, regardless of the main-window auto-copy setting.
 - Formula worker sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. Never let it download from HuggingFace.
-- The toast window is transparent, always-on-top, skip-taskbar, and must not steal focus. `toast.rs` sets `WS_EX_NOACTIVATE` and restores the previous foreground window after showing. Keep this behavior.
+- The toast window is transparent, always-on-top, skip-taskbar, and must not steal focus. `toast.rs` sets `WS_EX_NOACTIVATE` and restores the previous foreground window on Windows; on macOS it uses `set_focusable(false)` + `set_ignore_cursor_events(true)` + `set_visible_on_all_workspaces(true)`. Keep this behavior.
 - The main window close button hides to tray instead of exiting. Tray quit calls `app.exit(0)`.
 
 ### Worker protocol (example)
@@ -98,22 +146,22 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 {"id":1,"op":"text","image":"C:\\Temp\\scanscan\\<uuid>.png"}
 {"id":1,"ok":true,"text":"...","lines":["..."],"engine":"rapidocr","ms":648}
 {"id":2,"op":"table","image":"C:\\Temp\\scanscan\\<uuid>.png"}
-{"id":2,"ok":true,"rows":[["项目","数量"]],"html":"<table>...","ms":448}
+{"id":2,"ok":true,"rows":[["项目","数量"]],"html":"<table>...</table>","ms":448}
 {"id":3,"op":"formula","image":"C:\\Temp\\scanscan\\<uuid>.png","beams":4}
 {"id":3,"ok":true,"latex":"\\int ...","device":"cuda","ms":2015}
 ```
 
-## 6. Configuration
+## 7. Configuration
 
-- Settings file: `%APPDATA%\com.scanscan.desktop\settings.json` (created on first settings change).
-- Logs: `%APPDATA%\com.scanscan.desktop\logs\ocr-worker.log`, `formula-worker.log`.
-- Defaults are computed in `settings.rs`: `ocr_python` = `sidecar/.venv/Scripts/python.exe`; TexTeller defaults to `<root>/../../Python/TexTeller` or `D:\Code\Project\Python\TexTeller`.
+- Settings file: `%APPDATA%\com.scanscan.desktop\settings.json` (Windows) / `~/Library/Application Support/com.scanscan.desktop/settings.json` (macOS); created on first settings change.
+- Logs: `<config dir>/logs/ocr-worker.log`, `formula-worker.log`.
+- Defaults are computed in `settings.rs`: `ocr_python` = `sidecar/.venv/Scripts/python.exe` (Windows) or `sidecar/.venv/bin/python3` (macOS); TexTeller defaults to `<root>/../../Python/TexTeller`, else `D:\Code\Project\Python\TexTeller` (Windows) or `~/TexTeller` (macOS).
 - Changing OCR/TexTeller paths in Settings restarts workers. Theme/engine/delimiter changes apply immediately.
-- The app’s identifier is `com.scanscan.desktop`; product name is `ScanScan`.
+- The app's identifier is `com.scanscan.desktop`; product name is `ScanScan`.
 
-## 7. Testing and verification
+## 8. Testing and verification
 
-Run these after backend or worker changes:
+### Windows
 
 ```powershell
 # Python workers (text + table + formula, reuses real samples)
@@ -130,28 +178,42 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_smoke.ps1
 pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_modes.ps1
 ```
 
+### macOS
+
+```bash
+npm run build
+CARGO_TARGET_DIR=/tmp/scanscan-target cargo check --manifest-path src-tauri/Cargo.toml
+
+# Worker smoke test (JSONL over stdin), no Windows APIs involved
+printf '{"id":1,"op":"text","image":"%s"}\n' "$PWD/assets/samples/text_zh.png" | \
+  sidecar/.venv/bin/python3 sidecar/ocr_worker.py
+```
+
 Expected results:
 
 - `test_workers.py` prints `ok: true` for text, table, and formula; table rows must match the 4×5 sample.
+- macOS worker smoke: `ready` with `text/table: true`, then a `text` result containing 星野/采购/验收 and a 4×5 `table` grid.
 - `e2e_smoke.ps1` must end with `E2E RESULT: PASS`; clipboard text must contain 星野/采购/验收.
 - UI screenshots are written to `screenshots/`. Review them after any visual change.
 
-## 8. Known pitfalls
+## 9. Known pitfalls
 
-1. **MSVC**: `link.exe`/`cl.exe` are not on PATH by default. Build via vcvars64 or an x64 Native Tools prompt.
-2. **windows crate versions**: Tauri 2.13 depends on `windows` 0.62. Keep the direct `windows` dependency aligned with Tauri (`0.62` here) so `WebviewWindow::hwnd()` types match. The OCR blocking call on 0.62 is `.join()` (not `.get()`).
-3. **Toast focus**: a normal `show()` may activate the window. The current code sets `WS_EX_NOACTIVATE` and restores the previous foreground HWND; test with a foreground app open, not just the app itself.
-4. **Long worker startup**: TexTeller model load takes 7–10 s. UI must stay interactive; do not add synchronous waits on the UI thread. Recognition commands already use `spawn_blocking`.
-5. **Windows OCR quality**: it is fast but can misread Chinese characters and normalise punctuation. Keep RapidOCR as the default; do not switch defaults based only on latency.
-6. **Clipboard image**: arboard returns RGBA; the app converts to PNG and uses Windows OCR BGRA compositing on white. Do not assume the clipboard has an image; return the friendly error.
-7. **CJK paths**: never pass a CJK path to Python/OpenCV. Always use the ASCII temp-file helper.
-8. **RapidTable**: `rapid-table 3.0.2` forgets to declare `tqdm`; `setup_sidecar.ps1`/requirements install it explicitly. The vendored model avoids first-run downloads.
-9. **Pinned versions**: `texteller==1.0.2` pairs with `transformers==4.47.0`; do not upgrade them casually. Re-run the formula smoke test after any change to the TexTeller environment.
-10. **Offline**: no runtime network calls. If a dependency tries to download a model, preload/vendor it in `sidecar/models` or the package cache.
-11. **CSP**: `tauri.conf.json` allows `ipc:`/`http://ipc.localhost` and Vite dev HTTP/WS. If IPC or HMR breaks, inspect the CSP and capabilities before disabling security.
-12. **Screenshot scripts steal focus?** They run in one STA PowerShell process and use `PrintWindow` where possible. Do not reintroduce child `powershell.exe` consoles for SendKeys; they change the foreground window and invalidate screenshots.
+1. **MSVC** (Windows): `link.exe`/`cl.exe` are not on PATH by default. Build via vcvars64 or an x64 Native Tools prompt.
+2. **windows crate versions**: Tauri 2.13 depends on `windows` 0.62. Keep the direct `windows` dependency aligned with Tauri (`0.62` here) so `WebviewWindow::hwnd()` types match. The OCR blocking call on 0.62 is `.join()` (not `.get()`). The crate is Windows-target-only and must stay under `[target.'cfg(windows)'.dependencies]`.
+3. **Tauri feature allowlist**: `tauri-build` compares the `tauri` dependency features with `tauri.conf.json`. A platform-only feature in either place breaks the other platform. Keep config and features in sync; `macos-private-api` is obsolete (no-op since 2.12.1).
+4. **Toast focus**: on Windows a normal `show()` may activate the window; the code sets `WS_EX_NOACTIVATE` and restores the previous foreground HWND — test with a foreground app open. On macOS the toast cannot float above fullscreen Spaces without an `NSPanel`; document rather than add private-API crates.
+5. **Long worker startup**: TexTeller model load takes 7–10 s. UI must stay interactive; do not add synchronous waits on the UI thread. Recognition commands already use `spawn_blocking`.
+6. **Windows OCR quality**: it is fast but can misread Chinese characters and normalise punctuation. Keep RapidOCR as the default; do not switch defaults based only on latency.
+7. **Clipboard image**: arboard returns RGBA; the app converts to PNG and uses Windows OCR BGRA compositing on white. Do not assume the clipboard has an image; return the friendly error.
+8. **CJK paths**: never pass a CJK path to Python/OpenCV. Always use the ASCII temp-file helper.
+9. **RapidTable**: `rapid-table 3.0.2` forgets to declare `tqdm`; `setup_sidecar.ps1`/requirements install it explicitly. The vendored model avoids first-run downloads.
+10. **Pinned versions**: `texteller==1.0.2` pairs with `transformers==4.47.0`; do not upgrade them casually. Re-run the formula smoke test after any change to the TexTeller environment.
+11. **Offline**: no runtime network calls. If a dependency tries to download a model, preload/vendor it in `sidecar/models` or the package cache.
+12. **CSP**: `tauri.conf.json` allows `ipc:`/`http://ipc.localhost` and Vite dev HTTP/WS. If IPC or HMR breaks, inspect the CSP and capabilities before disabling security.
+13. **Screenshot scripts steal focus?** They run in one STA PowerShell process and use `PrintWindow` where possible. Do not reintroduce child `powershell.exe` consoles for SendKeys.
+14. **macOS bundle resolution**: a `.app` in `/Applications` finds the checkout through the compile-time `CARGO_MANIFEST_DIR`; moving the repo breaks it until `SCANSCAN_HOME` is set.
 
-## 9. UI/UX rules
+## 10. UI/UX rules
 
 - Follow the visual spec produced by Claude (`.ai_handoff/20261202_180031_T001_claude.md`) and the tokens in `src/styles/tokens.css`. Do not add raw hex values outside `tokens.css` (exceptions: titlebar close hover and shimmer rgba).
 - Chinese UI copy, concise, no exclamation marks or emoji icons. Use the custom SVG icon set in `src/icons.tsx`.
@@ -159,29 +221,38 @@ Expected results:
 - Keep all animations to opacity/transform/colour; the toast progress must remain exactly 3000 ms, including under `prefers-reduced-motion`.
 - Every interactive control needs a visible `:focus-visible` ring and an accessible name. Settings drawer closes on Esc/scrim.
 - Table cells are editable; preserve keyboard navigation (arrows/Enter/Tab handling in `ResultPane.tsx`).
+- macOS: the main window is borderless (`decorations: false`); keep the custom titlebar drag region and close/minimize buttons working.
 
-## 10. Agent handoff workflow
+## 11. Agent handoff workflow
 
 This project follows the global multi-agent protocol:
 
 - All cross-agent work goes through `.ai_handoff/`; the registry is `.ai_handoff/INDEX.md`.
 - Handoff packets are English, < 400 words, with objective, exact files/line context, hard acceptance criteria, and a Section 4 for the worker to fill + Status transition.
-- Claude Code is used for UI design/spec and visual review:
-
-```powershell
-claude --model claude-sonnet-5-5 --permission-mode acceptEdits --allowedTools "Read,Write,Edit" -p "Read .ai_handoff/<file>.md strictly. ..."
-```
-
-- Codex was intended for architecture review with `codex exec --skip-git-repo-check --model gpt-6.2-sol`, but on this host the provider returned **HTTP 403 / Cloudflare “Unable to load site”**. The review was substituted by a DSH independent reviewer (T004). Retry Codex only after confirming its provider is reachable; do not fake a Codex result.
+- Claude Code is used for UI design/spec and visual review; Codex (`gpt-6.2-sol`) for implementation/audit; `agy` for one-shot read-only architecture review (single process, `< /dev/null`, no `--mode plan`).
+- External CLIs must be non-interactive: always append `< /dev/null`, resolve Homebrew/mise PATH, and preserve the local proxy variables.
+- If a CLI fails twice, hits a rate limit, or stalls past the circuit breaker, terminate it, log the fallback in `.ai_handoff/INDEX.md`, and finish with DSH instead of retrying with `--resume`.
 - After a handoff completes, read Section 4, verify changes, then update `INDEX.md` status to VERIFIED (or BLOCKED with reason).
 
-## 11. Definition of done
+## 12. Git workflow and commit convention (mandatory)
+
+**每次更新后都必须使用简体中文撰写提交信息并提交 Git (All future updates must be committed to Git with Simplified Chinese commit messages).**
+
+- Every change set ends with a local `git commit` whose message is written in **Simplified Chinese**.
+- Use a structured message: a short summary line, then a body listing what changed and how it was verified.
+- Do not commit build artifacts, `dist/`, `target/`, `.venv/`, `.ai_handoff/`, or `*.app`; they are gitignored.
+- Do not force-push unless the branch is clean and verified; never rewrite published history.
+- Keep the root documentation whitelist: only `README*`, `AGENTS*`, `File_Scan*`.
+
+## 13. Definition of done
 
 - [ ] `npm run build` passes (TypeScript + Vite).
-- [ ] `cargo check --manifest-path src-tauri\Cargo.toml` passes inside vcvars.
-- [ ] `cargo test --lib native_ocr` passes.
-- [ ] `test_workers.py` returns ok for text/table/formula.
+- [ ] `cargo check --manifest-path src-tauri/Cargo.toml` passes inside vcvars (Windows) **and** on macOS.
+- [ ] `cargo test --lib native_ocr` passes (Windows).
+- [ ] `test_workers.py` returns ok for text/table/formula (Windows); macOS worker smoke returns text + table.
 - [ ] `e2e_smoke.ps1` ends with `E2E RESULT: PASS` (hotkey + clipboard + toast).
 - [ ] UI screenshots in `screenshots/` reviewed for regressions.
+- [ ] macOS `.app` built, ad-hoc signed, installed in `/Applications`, and launches.
 - [ ] README / File_Scan / this file updated for changed behavior.
+- [ ] All changes committed locally with a Simplified Chinese commit message.
 - [ ] No runtime network dependency introduced; no secrets; no CJK temp paths.

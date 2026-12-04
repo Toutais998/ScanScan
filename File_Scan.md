@@ -2,10 +2,12 @@
 
 > 生成时间：2026-12-02 18:55（Asia/Shanghai）
 > 用途：给后续维护者/Agent 一份“仓库里有什么、怎么验证、哪些还没验证”的单页索引。
+>
+> 最近更新：2026-12-04（macOS 跨平台移植 + 仓库清理）。
 
 ## 1. 项目定位
 
-Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 → LaTeX**、**表格 → TXT / XLSX**。Tauri 2 + Rust 外壳，React 19 前端，RapidOCR/RapidTable 与 TexTeller 长驻 Python worker。
+Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 → LaTeX**、**表格 → TXT / XLSX**。Tauri 2 + Rust 外壳，React 19 前端，RapidOCR/RapidTable 与 TexTeller 长驻 Python worker。
 
 ## 2. 验证快照
 
@@ -20,6 +22,10 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | Release 构建 | `npm run tauri build`（vcvars64） | ✅ 生成 `src-tauri\target\release\scanscan.exe`（约 6.3 MB，已 strip） |
 | 冷启动/显示 | 双击 release exe | ✅ 窗口正常，无控制台窗口，托盘/热键可用 |
 | TXT / XLSX 内容 | `cargo test --lib export` | ✅ TXT 分隔符正确；XLSX 为合法 ZIP 容器 |
+| **macOS** 前端构建 | `npm run build`（macOS 27.2.1 arm64） | ✅ 通过（tsc + Vite 8） |
+| **macOS** 后端编译 | `CARGO_TARGET_DIR=/tmp/scanscan-target cargo check --manifest-path src-tauri/Cargo.toml` | ✅ 0 error / 0 warning |
+| **macOS** OCR worker 冒烟 | `sidecar/.venv/bin/python3 sidecar/ocr_worker.py`（Py3.13.18 + onnxruntime 1.32.0） | ✅ text 580 ms（5 行全对）、table 458 ms（4×5 全对） |
+| **macOS** `.app` 打包 | `tauri build --config src-tauri/tauri.macos.conf.json` | ✅ 生成、ad-hoc 签名并安装到 `/Applications/ScanScan.app` |
 
 **已验证的环境**：Ryzen 7 5800X / RTX 3070 8 GB / Windows 11 / WebView2 158 / Rust 1.98 MSVC / Node 24 / Python 3.13 sidecar / TexTeller Py3.13 + torch cu126。
 
@@ -34,6 +40,10 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | 设置文件 | `%APPDATA%\com.scanscan.desktop\settings.json`（首次修改设置后生成） |
 | Worker 日志 | `%APPDATA%\com.scanscan.desktop\logs\{ocr,formula}-worker.log` |
 | OCR sidecar Python | `sidecar\.venv\Scripts\python.exe` |
+| OCR sidecar Python（macOS） | `sidecar/.venv/bin/python3` |
+| macOS 应用包 | `/Applications/ScanScan.app`（ad-hoc 签名，未公证） |
+| macOS 构建产物（仓库外） | `/tmp/scanscan-target/release/bundle/macos/ScanScan.app` |
+| 跨平台交接文档 | `docs/handoff/HANDOFF_SUMMARY.md`、`CHANGED_FILES.md`、`Next_Step.md` |
 | OCR/表格模型 | `sidecar\models\slanet-plus.onnx`（RapidOCR 模型随 `rapidocr` wheel） |
 | TexTeller Python | `D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe`（默认，可在设置中修改） |
 | TexTeller 模型 | `D:\Code\Project\Python\TexTeller\hf_texteller`（默认） |
@@ -51,6 +61,7 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | `docs/DESIGN.md` | 设计规格与 IPC 契约（技术真相源） |
 | `docs/research/OCR_RESEARCH.md` | OCR/表格/公式候选对比、实测与风险 |
 | `docs/reviews/ARCH_REVIEW.md` | 独立架构/代码审查报告（T004，替代 Codex） |
+| `docs/handoff/*` | 本次跨平台迁移的三份中文交接文档 |
 | `index.html` / `toast.html` | Vite 双入口（主窗口 / Toast 窗口） |
 | `package.json` / `package-lock.json` / `tsconfig.json` / `vite.config.ts` | 前端构建配置 |
 | `.gitignore` | 忽略 node_modules、target、sidecar/.venv、dist、日志等 |
@@ -83,13 +94,16 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | `src/lib.rs` | 259 | Tauri builder、AppState、托盘、全局热键、窗口关闭、诊断 |
 | `src/commands.rs` | 532 | invoke 命令、识别编排、自动复制、剪贴板序列号保护、热键单飞 |
 | `src/workers.rs` | 455 | Python worker 生命周期、JSONL、启动/调用超时、临时图片、重启 |
-| `src/native_ocr.rs` | 162 | Windows.Media.Ocr（BGRA、zh 优先、标点/空格归一化） |
+| `src/native_ocr.rs` | 162 | Windows.Media.Ocr（BGRA、zh 优先、标点/空格归一化）**仅 Windows** |
+| `src/native_ocr_stub.rs` | 13 | 非 Windows 占位实现：同名 API，始终 `Err`，由 RapidOCR 兜底 |
 | `src/images.rs` | 109 | 剪贴板/文件图片、PNG + 预览 data URL、内存图片仓库 |
 | `src/settings.rs` | 118 | 设置 JSON 默认值/读写/路径推导 |
 | `src/toast.rs` | 103 | Toast 位置、WS_EX_NOACTIVATE、焦点恢复、3 s 自动隐藏 |
 | `src/export.rs` | 136 | TXT/XLSX 写入（含单元测试）与 rfd 保存对话框 |
 | `Cargo.toml` / `Cargo.lock` | — | Rust 依赖锁定（Tauri 2.13、windows 0.62、RapidTable 无关） |
-| `tauri.conf.json` | — | 窗口、CSP/devCsp、能力、构建配置（bundle.active=false） |
+| `tauri.conf.json` | — | 窗口、CSP/devCsp、能力、构建配置（bundle.active=false，Windows 路径不变） |
+| `tauri.macos.conf.json` | — | macOS 叠加配置：`bundle.active=true`、`targets=["app"]`、`icons/icon.icns` |
+| `icons/icon.icns` | — | macOS 应用图标（由现有 PNG 经 `iconutil` 生成） |
 | `capabilities/default.json` | — | main/toast 窗口权限 |
 | `icons/*` | — | 由 `scripts/make_icons.py` 生成的应用图标 |
 
@@ -135,12 +149,16 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | T002 | Codex / gpt-6.2-sol | ⛔ BLOCKED — provider HTTP 403 / Cloudflare；未伪造结果 |
 | T003 | Claude Code / claude-sonnet-5-5 | ✅ VERIFIED — 视觉审核；P0/P1 已修复（焦点环、抽屉焦点陷阱、表格预览、公式缩放、数值对齐等） |
 | T004 | DSH arch-reviewer（替代 T002） | ✅ VERIFIED — 独立架构/代码审查，报告 `docs/reviews/ARCH_REVIEW.md` |
+| T005 | DSH 4× 只读子代理 | ✅ VERIFIED — 技术栈/OS 耦合、Git 产物、文档结构、macOS 打包四路并行探查 |
+| T006 | agy（Google AI Pro，1-shot 只读） | ✅ VERIFIED — macOS 移植风险与打包策略诊断（110 s 返回完整结论） |
+| T007 | Codex / gpt-6.2-sol（×2 并行写入） | ✅ VERIFIED — Cargo/lib 平台门控、toast/settings/workers 可移植化 |
+| T008 | Codex / gpt-6.2-sol（只读回归审计） | PENDING — Windows 回归 + 根目录白名单 + `/Applications` 产物审计 |
 
 ## 7. 已知问题 / 后续 TODO
 
 按优先级：
 
-1. **打包分发**：`bundle.active=false`，sidecar/模型/TexTeller 未随 exe 打包；`bundle.resources` + portable Python 是 v1.1 的首要工作。
+1. **打包分发**：Windows 侧 `bundle.active=false`，sidecar/模型/TexTeller 未随 exe 打包；`bundle.resources` + portable Python 是 v1.1 的首要工作。macOS 侧已生成 `.app`，但 sidecar 仍指向本机 checkout（`SCANSCAN_HOME` 可覆盖），同样需要后续打包。
 2. **深度验收**：worker 卡死超时、并发换图/连按热键、设置持久化、125%/150% DPI、副屏 Toast、干净机器离线启动尚未自动化。
 3. **单实例**：未引入 `tauri-plugin-single-instance`；二次启动会出现两套托盘/worker。
 4. **窗口位置/大小持久化**：未引入 `tauri-plugin-window-state`。
@@ -167,6 +185,19 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_smoke.ps1
 pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_modes.ps1
 ```
 
+macOS 复现命令：
+
+```bash
+npm install
+uv venv --python 3.13 sidecar/.venv
+uv pip install --python sidecar/.venv/bin/python3 -r sidecar/requirements.txt
+CARGO_TARGET_DIR=/tmp/scanscan-target cargo check --manifest-path src-tauri/Cargo.toml
+printf '{"id":1,"op":"text","image":"%s"}\n' "$PWD/assets/samples/text_zh.png" | sidecar/.venv/bin/python3 sidecar/ocr_worker.py
+CARGO_TARGET_DIR=/tmp/scanscan-target npm run tauri build -- --config src-tauri/tauri.macos.conf.json
+codesign --force --deep --sign - /tmp/scanscan-target/release/bundle/macos/ScanScan.app
+```
+
 ## 9. 变更记录
 
+- 2026-12-04：macOS 跨平台移植。`windows` crate 改为 Windows 目标专属依赖；新增 `native_ocr_stub.rs`；`toast`/`settings`/`workers` 平台分支化；新增 `tauri.macos.conf.json` 与 `icon.icns`；macOS sidecar 用 CPython 3.13.18 重建并冒烟通过；`.app` 打包、ad-hoc 签名并安装到 `/Applications`；`.gitignore` 全面重写并取消跟踪 `src-tauri/gen/schemas/`；README/AGENTS 增补 macOS 章节与中文提交约定。
 - 2026-12-02：首版本地开发完成；Claude UI 规格 + 视觉复审、独立架构审查；完成 timeout/异步重启/请求身份/剪贴板序列号/热键单飞/CSP 等修复；release 构建与端到端验证。

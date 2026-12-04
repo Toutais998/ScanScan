@@ -1,6 +1,10 @@
 mod commands;
 mod export;
 mod images;
+#[cfg(windows)]
+mod native_ocr;
+#[cfg(not(windows))]
+#[path = "native_ocr_stub.rs"]
 mod native_ocr;
 mod settings;
 mod toast;
@@ -119,7 +123,9 @@ fn show_main(app: &AppHandle) {
 }
 
 fn spawn_diagnostics(app: AppHandle) {
+    #[cfg(windows)]
     let handle = app.clone();
+    #[cfg(windows)]
     std::thread::spawn(move || match native_ocr::available_language() {
         Ok(language) => workers::set_native_status(
             &handle,
@@ -134,7 +140,19 @@ fn spawn_diagnostics(app: AppHandle) {
         }
     });
 
+    #[cfg(not(windows))]
+    {
+        let handle = app.clone();
+        // The stub always errors off Windows; surface that message as the status detail.
+        let detail = native_ocr::available_language()
+            .err()
+            .unwrap_or_else(|| "本机 OCR 仅 Windows 支持".to_string());
+        workers::set_native_status(&handle, WorkerStatus::new("unavailable", &detail));
+    }
+
+    #[cfg(windows)]
     let handle = app.clone();
+    #[cfg(windows)]
     std::thread::spawn(move || {
         let mut command = std::process::Command::new("nvidia-smi");
         command.args(["--query-gpu=name", "--format=csv,noheader"]);
@@ -157,6 +175,9 @@ fn spawn_diagnostics(app: AppHandle) {
             }
         }
     });
+
+    #[cfg(not(windows))]
+    workers::set_gpu(&app, "Apple Silicon".into());
 }
 
 #[cfg_attr(mobile, tauri::mobile_entry_point)]

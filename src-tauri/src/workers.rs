@@ -444,7 +444,14 @@ pub fn with_temp_image<T>(
 ) -> Result<T, String> {
     let mut dir = std::env::temp_dir().join("scanscan");
     if !dir.to_string_lossy().is_ascii() {
-        dir = PathBuf::from(r"C:\ProgramData\ScanScan\tmp");
+        #[cfg(windows)]
+        {
+            dir = PathBuf::from(r"C:\ProgramData\ScanScan\tmp");
+        }
+        #[cfg(not(windows))]
+        {
+            dir = PathBuf::from("/tmp/scanscan");
+        }
     }
     std::fs::create_dir_all(&dir).map_err(|e| format!("创建临时目录失败: {e}"))?;
     let path = dir.join(format!("{}.png", uuid::Uuid::new_v4()));

@@ -25,6 +25,8 @@ uuid = { version = "1", features = ["v4"] }
 rust_xlsxwriter = "0.105"
 rfd = "0.18"
 chrono = { version = "0.4", default-features = false, features = ["clock"] }
+
+[target.'cfg(windows)'.dependencies]
 windows = { version = "0.62", features = [
   "Foundation",
   "Foundation_Collections",
