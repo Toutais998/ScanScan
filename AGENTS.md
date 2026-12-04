@@ -9,6 +9,7 @@ ScanScan is a local-only Windows 11 desktop OCR workbench. It recognizes:
 - **Text** from screenshots/images, auto-copies to the Windows clipboard, and shows a 3-second toast with a progress bar.
 - **Formulas** from images to LaTeX through the locally deployed TexTeller model.
 - **Tables** from cropped images, editable in a grid, exported as TXT (configurable delimiter, default `|`) or XLSX.
+- **PDF documents** dragged/picked into the app; pages are rasterized locally and the current page can be recognized in any mode.
 
 The app is built with **Tauri 2 + Rust** (native shell, clipboard, tray, global hotkey, XLSX, Windows OCR) and **React 19 + TypeScript + Vite** (UI). Recognition runs in long-lived Python sidecars: RapidOCR + RapidTable for text/tables, and TexTeller + PyTorch CUDA for formulas.
 
@@ -76,7 +77,7 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Build-ScanScan.ps1
 pwsh -ExecutionPolicy Bypass -File .\sidecar\setup_sidecar.ps1
 ```
 
-Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-table==3.0.2`, `tqdm`, preloads/copies `sidecar\models\slanet-plus.onnx`, and warms RapidOCR. First run needs network; runtime recognition is offline.
+Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-table==3.0.2`, `tqdm`, `pymupdf==2.2`, preloads/copies `sidecar\models\slanet-plus.onnx`, warms RapidOCR, and verifies PDF support. First run needs network; runtime recognition is offline.
 
 ## 4.1 Windows localization and desktop integration
 
@@ -85,6 +86,7 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
   - `Build-ScanScan.ps1` — locates MSVC/vcvars, builds release/debug; does not touch shortcuts.
   - `Install-ScanScan.ps1` — preserves an existing desktop shortcut by default (hash must not change), creates the Chinese Start Menu shortcut only if absent. `-RepairDesktopShortcut` is the only opt-in way to rebuild the desktop shortcut.
   - `Test-ScanScan.ps1` — verifies exe, both shortcuts, WebView2, sidecar/model paths, no deleted tracked files, darwin optional deps still present, and optional single-instance behavior.
+- PDF drop/pick is part of the Windows input path; keep the PDF filter in `pick_input` and the `.pdf` handling in `load_input_path`/`SourceCard` intact.
 - Single-instance launch is enabled via `tauri-plugin-single-instance`; the second launch focuses the existing window.
 - Windows metadata/NSIS localization is stored in `tauri.conf.json`: `publisher`, `copyright`, Chinese `shortDescription`/`longDescription`, and `bundle.windows.nsis.languages = ["SimpChinese"]`. `bundle.active` remains `false` for now; do not enable an installer without bundling/pointing to the Python sidecar and TexTeller dependencies.
 - **Cross-platform preservation rule**: never delete macOS/Linux files, platform-conditional configuration, or `package-lock.json` darwin optional dependencies while doing Windows work. This repository's runtime is Windows-only, but the platform-neutral/darwin entries are intentionally retained; `Test-ScanScan.ps1` checks that no tracked files are deleted and that darwin references remain.
@@ -92,6 +94,7 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 ## 5. Runtime architecture and invariants
 
 - Frontend calls Rust with Tauri `invoke`. Images are stored in a Rust `ImageStore` keyed by UUID. Frontend receives a resized preview data URL; recognition never re-uploads large base64 images.
+- PDFs are detected by extension or `%PDF-` magic. Rust keeps a capped `pdfs` map (document id -> canonical path + page count); the worker renders one page at a time (PyMuPDF, 200 DPI, long edge capped at 4000 px) and returns a base64 PNG. The frontend only receives the current page image and a page counter.
 - Rust writes the original PNG to an **ASCII temp path** (`%TEMP%\scanscan\<uuid>.png`, fallback `C:\ProgramData\ScanScan\tmp`) before calling Python. Python/OpenCV is unreliable on CJK paths. The temp file is deleted after every request.
 - Python workers are long-lived and speak **one JSON object per line** on stdin/stdout. Requests carry an incrementing numeric `id`; responses echo it; `{"type":"ready",...}` is the startup handshake. Do not print anything except protocol JSON to stdout. Worker logs go to `SCANSCAN_WORKER_LOG`.
 - RapidTable uses the vendored model at `sidecar/models/slanet-plus.onnx`; if missing, RapidTable would download it on first use, breaking offline. Keep the model committed/present.
@@ -111,6 +114,10 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 {"id":2,"ok":true,"rows":[["项目","数量"]],"html":"<table>...","ms":448}
 {"id":3,"op":"formula","image":"C:\\Temp\\scanscan\\<uuid>.png","beams":4}
 {"id":3,"ok":true,"latex":"\\int ...","device":"cuda","ms":2015}
+{"id":4,"op":"pdf_info","path":"C:\\docs\\sample.pdf"}
+{"id":4,"ok":true,"pageCount":3,"title":"...","ms":67}
+{"id":5,"op":"pdf_page","path":"C:\\docs\\sample.pdf","page":0,"dpi":200}
+{"id":5,"ok":true,"pageCount":3,"pageIndex":0,"width":1334,"height":507,"png":"<base64>","ms":41}
 ```
 
 ## 6. Configuration
@@ -126,8 +133,9 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 Run these after backend or worker changes:
 
 ```powershell
-# Python workers (text + table + formula, reuses real samples)
+# Python workers (text + table + formula + PDF, reuses real samples)
 & sidecar\.venv\Scripts\python.exe sidecar\tools\test_workers.py
+& sidecar\.venv\Scripts\python.exe sidecar\tools\test_pdf_worker.py
 
 # Native Windows OCR unit test
 $bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
@@ -138,12 +146,17 @@ pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_smoke.ps1
 
 # UI screenshots: text, formula, table, settings (drives the real window)
 pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_modes.ps1
+
+# PDF UI: pick a multi-page PDF, switch pages, recognize text/formula/table
+pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_pdf.ps1
 ```
 
 Expected results:
 
-- `test_workers.py` prints `ok: true` for text, table, and formula; table rows must match the 4×5 sample.
+- `test_workers.py` prints `ok: true` for text, table, formula and PDF info/page; table rows must match the 4×5 sample.
+- `test_pdf_worker.py` renders `assets/samples/sample_multipage.pdf` (including a CJK path copy), runs OCR on page 1, and must print `PDF WORKER TEST: PASS`.
 - `e2e_smoke.ps1` must end with `E2E RESULT: PASS`; clipboard text must contain 星野/采购/验收.
+- `e2e_pdf.ps1` must print `PDF UI TEST DONE`; screenshots `ui-pdf.png`, `ui-pdf-page2.png`, `ui-pdf-formula.png`, `ui-pdf-table.png` should show 1/3 → 2/3 → 3/3.
 - UI screenshots are written to `screenshots/`. Review them after any visual change.
 
 ## 8. Known pitfalls
@@ -154,12 +167,13 @@ Expected results:
 4. **Long worker startup**: TexTeller model load takes 7–10 s. UI must stay interactive; do not add synchronous waits on the UI thread. Recognition commands already use `spawn_blocking`.
 5. **Windows OCR quality**: it is fast but can misread Chinese characters and normalise punctuation. Keep RapidOCR as the default; do not switch defaults based only on latency.
 6. **Clipboard image**: arboard returns RGBA; the app converts to PNG and uses Windows OCR BGRA compositing on white. Do not assume the clipboard has an image; return the friendly error.
-7. **CJK paths**: never pass a CJK path to Python/OpenCV. Always use the ASCII temp-file helper.
+7. **CJK paths**: never pass a CJK *image* path to Python/OpenCV; always use the ASCII temp-file helper. PDF paths are passed directly to PyMuPDF and have been tested with a CJK filename, but page PNGs still go through the normal image pipeline.
 8. **RapidTable**: `rapid-table 3.0.2` forgets to declare `tqdm`; `setup_sidecar.ps1`/requirements install it explicitly. The vendored model avoids first-run downloads.
-9. **Pinned versions**: `texteller==1.0.2` pairs with `transformers==4.47.0`; do not upgrade them casually. Re-run the formula smoke test after any change to the TexTeller environment.
-10. **Offline**: no runtime network calls. If a dependency tries to download a model, preload/vendor it in `sidecar/models` or the package cache.
-11. **CSP**: `tauri.conf.json` allows `ipc:`/`http://ipc.localhost` and Vite dev HTTP/WS. If IPC or HMR breaks, inspect the CSP and capabilities before disabling security.
-12. **Screenshot scripts steal focus?** They run in one STA PowerShell process and use `PrintWindow` where possible. Do not reintroduce child `powershell.exe` consoles for SendKeys; they change the foreground window and invalidate screenshots.
+9. **PDF**: PyMuPDF is pinned in `sidecar/requirements.txt`; run `setup_sidecar.ps1` after pulling. Encrypted/password PDFs are rejected with a friendly message. PDF ops share the OCR worker and can take longer on large scanned pages; the 120 s worker timeout applies.
+10. **Pinned versions**: `texteller==1.0.2` pairs with `transformers==4.47.0`; do not upgrade them casually. Re-run the formula smoke test after any change to the TexTeller environment.
+11. **Offline**: no runtime network calls. If a dependency tries to download a model, preload/vendor it in `sidecar/models` or the package cache.
+12. **CSP**: `tauri.conf.json` allows `ipc:`/`http://ipc.localhost` and Vite dev HTTP/WS. If IPC or HMR breaks, inspect the CSP and capabilities before disabling security.
+13. **Screenshot scripts steal focus?** They run in one STA PowerShell process and use `PrintWindow` where possible. Do not reintroduce child `powershell.exe` consoles for SendKeys; they change the foreground window and invalidate screenshots.
 
 ## 9. UI/UX rules
 
@@ -167,7 +181,7 @@ Expected results:
 - Chinese UI copy, concise, no exclamation marks or emoji icons. Use the custom SVG icon set in `src/icons.tsx`.
 - Dark-first, one teal accent, exactly one primary button per view. System fonts only; no web fonts.
 - Keep all animations to opacity/transform/colour; the toast progress must remain exactly 3000 ms, including under `prefers-reduced-motion`.
-- Every interactive control needs a visible `:focus-visible` ring and an accessible name. Settings drawer closes on Esc/scrim.
+- Every interactive control needs a visible `:focus-visible` ring and an accessible name. Settings drawer closes on Esc/scrim. PDF pages can be changed with the pager or PageUp/PageDown when focus is not in an editable field.
 - Table cells are editable; preserve keyboard navigation (arrows/Enter/Tab handling in `ResultPane.tsx`).
 
 ## 10. Agent handoff workflow
@@ -190,7 +204,7 @@ claude --model claude-sonnet-5-5 --permission-mode acceptEdits --allowedTools "R
 - [ ] `npm run build` passes (TypeScript + Vite).
 - [ ] `cargo check --manifest-path src-tauri\Cargo.toml` passes inside vcvars.
 - [ ] `cargo test --lib native_ocr` passes.
-- [ ] `test_workers.py` returns ok for text/table/formula.
+- [ ] `test_workers.py` returns ok for text/table/formula/pdf; `test_pdf_worker.py` prints PASS.
 - [ ] `e2e_smoke.ps1` ends with `E2E RESULT: PASS` (hotkey + clipboard + toast).
 - [ ] UI screenshots in `screenshots/` reviewed for regressions.
 - [ ] README / File_Scan / this file updated for changed behavior.

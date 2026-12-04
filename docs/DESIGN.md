@@ -10,6 +10,7 @@ A fast, offline Windows 11 desktop recognition workbench. One main window, three
 | 文本识别 Text | image from clipboard / file picker / drag-drop | plain text (editable) | auto-copy to Windows clipboard + 3 s toast |
 | 公式识别 Formula | image | LaTeX (copyable, rendered preview) | copy LaTeX |
 | 表格识别 Table | cropped table image | rows grid (editable) | export TXT (delimiter, default `|`) or XLSX |
+| PDF 文档 | PDF via picker / drag-drop | current page preview + page counter | switch page, then recognize in any mode |
 
 Global hotkey `Alt+Shift+O`: read image from clipboard, OCR text, copy result, show toast — without opening the main window. Tray menu offers Show / OCR clipboard / Quit.
 
@@ -21,6 +22,7 @@ Global hotkey `Alt+Shift+O`: read image from clipboard, OCR text, copy result, s
   - Optional **Windows.Media.Ocr** through the `windows` crate as the fast path (installed recognizers: `zh-CN`, `en-US`, `de-DE`). Measured 0.10 s on the same sample, but it misread characters and normalised punctuation aggressively; therefore it is opt-in, not the default. Either engine auto-falls back to the other on error/empty output.
 - Table: **RapidTable 3.0.2 (SLANet_plus, ONNX)** in the Python worker; recognition input is a cropped table image. Output HTML is normalized to a rectangular `Vec<Vec<String>>` in Python. The 7.4 MB ONNX model is vendored at `sidecar/models/slanet-plus.onnx` so first use works offline.
 - Formula: persistent Python worker launched with the existing TexTeller venv (`D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe`), local model `hf_texteller`, CUDA when available.
+- PDF: **PyMuPDF** in the OCR worker rasterizes one page on demand at 200 DPI (long edge capped at 4000 px); Rust stores a capped document map (path + page count) and returns the current page PNG. Encrypted PDFs are rejected.
 - Exports: TXT written by Rust; XLSX built with `rust_xlsxwriter` (header bold/fill, borders, auto width, freeze first row). Save dialog via `rfd`.
 
 ### Why not other options (v1)
@@ -34,6 +36,7 @@ Global hotkey `Alt+Shift+O`: read image from clipboard, OCR text, copy result, s
 ┌───────────────────────────── ScanScan.exe (Tauri/Rust) ─────────────────────────────┐
 │ React WebView  <--invoke/events-->  Rust core                                        │
 │   main window                       ├─ image store (memory, uuid -> PNG bytes)       │
+│                                     ├─ PDF document map (path, page count)            │
 │   toast window (always-on-top)      ├─ clipboard (arboard)                           │
 │                                     ├─ native OCR (Windows.Media.Ocr)                 │
 │                                     ├─ tray + global hotkeys                         │
@@ -46,7 +49,8 @@ Global hotkey `Alt+Shift+O`: read image from clipboard, OCR text, copy result, s
       │ ocr_worker.py      │                 │ formula_worker.py          │
       │ sidecar/.venv      │                 │ TexTeller .venv (Py3.13)   │
       │ RapidOCR +         │                 │ torch cu126 + texteller    │
-      │ RapidTable         │                 │ local hf_texteller model   │
+      │ RapidTable +       │                 │ local hf_texteller model   │
+      │ PyMuPDF (PDF pages)│                 │                            │
       └────────────────────┘                 └────────────────────────────┘
 ```
 
@@ -60,13 +64,14 @@ Startup (worker -> Rust):
 ```
 Request (Rust -> worker): `{"id": 7, "op": "text", "image": "C:\\Temp\\scanscan\\<uuid>.png", "engine": "rapid"}`
 Response: `{"id": 7, "ok": true, "text": "...", "ms": 412}` or `{"id":7,"ok":false,"error":"..."}`.
-Ops: `text` -> `text`; `table` -> `rows: string[][]`, `html`; `formula` -> `latex`; `ping` -> `pong`.
+Ops: `text` -> `text`; `table` -> `rows: string[][]`, `html`; `formula` -> `latex`; `pdf_info` -> `pageCount`; `pdf_page` -> `png` (base64), `width`, `height`, `pageIndex`; `ping` -> `pong`.
 Images are passed by **temporary ASCII path** (Python/OpenCV is unreliable on CJK paths). Rust writes the image to `%TEMP%\scanscan\<uuid>.png` and removes it after the reply. RapidTable is initialised with the vendored model path; RapidOCR models ship inside the `rapidocr` wheel.
 Temporary paths are ASCII by construction.
 
 ## 5. Tauri commands (IPC contract)
 - `load_clipboard_image() -> ImagePayload` — arboard image, PNG bytes stored in Rust; returns `{id,width,height,dataUrl}`.
-- `pick_image() -> Option<ImagePayload>`; `load_image_path(path) -> ImagePayload` (drag-drop / recent file).
+- `pick_input() -> Option<LoadedInput>`; `load_input_path(path) -> LoadedInput` (image or PDF by extension/`%PDF-` magic).
+- `load_pdf_page(docId, pageIndex) -> ImagePayload` — render/load one PDF page.
 - `recognize_text(imageId, engine?) -> {text, engine, ms, copied}`.
 - `recognize_formula(imageId) -> {latex, ms}`.
 - `recognize_table(imageId) -> {rows, html, ms}`.
@@ -80,8 +85,8 @@ Temporary paths are ASCII by construction.
 
 ## 6. Windows & interaction design requirements
 - Main window: frameless, 1180x780 (min 980x660), custom titlebar with drag region + min/max/close; resizable. (Window size/position persistence is a v1.1 item.)
-- Layout: compact left rail (brand + mode switch + settings), content workspace split into source card (left/upper) and result card (right/lower). Paste button, file picker, drop zone, image preview with dimensions.
-- Empty state must teach the three input methods and the global hotkey. Loading state uses skeleton/progress, never a frozen UI.
+- Layout: compact left rail (brand + mode switch + settings), content workspace split into source card (left/upper) and result card (right/lower). Paste button, file picker, drop zone, image/PDF preview with dimensions or a PDF page pager.
+- Empty state teaches paste/drop/pick (images or PDF) and the global hotkey. Loading state uses skeleton/progress, never a frozen UI. PDF pager shows current/total page; PageUp/PageDown also switch pages.
 - Text result: editable textarea, char/line counters, copy button, engine badge, elapsed ms. Auto-copy happens in Rust immediately after success (setting on).
 - Formula result: LaTeX source + rendered math preview (KaTeX), copy button, GPU badge.
 - Table result: editable table grid + plain-text preview using current delimiter + export buttons. Delimiter input default `|`; empty result is an error state with a hint to crop tighter.
@@ -114,10 +119,11 @@ ScanScan/
 3. Formula: sample formula image -> plausible LaTeX; copy works; worker model loads once; second call faster.
 4. Table: sample 3x4 table image -> correct rows; TXT uses chosen delimiter; XLSX opens and is formatted.
 5. Global hotkey with clipboard image performs OCR without showing the main window.
-6. Settings persist across restart; OCR worker status is visible; killing the worker recovers on next request.
+6. PDF: pick/drag a multi-page PDF -> first page preview with pager; page change re-renders; text/formula/table recognize the current page.
+7. Settings persist across restart; OCR worker status is visible; killing the worker recovers on next request.
 
 ## 9. Non-goals (v1)
-Screen-region screenshot capture, PDF import, batch queue, cloud APIs, auto-update, code signing, MSI installer packaging (documented as follow-up), macOS/Linux.
+Screen-region screenshot capture, PDF password handling, all-page batch recognition, batch queue, cloud APIs, auto-update, code signing, MSI installer packaging (documented as follow-up), macOS/Linux.
 
 ## 10. Environment facts (verified 2026-12-02)
 - Windows, AMD Ryzen 7 5800X, RTX 3070 8 GB, WebView2 158, VS Community at `D:\Code\VisualStudio_Community` with MSVC 14.52; Rust 1.98.1 MSVC.

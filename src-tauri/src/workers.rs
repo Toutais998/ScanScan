@@ -181,6 +181,7 @@ impl Worker {
             Some("table") => 150,
             Some("formula") => 300,
             Some("text") => 90,
+            Some("pdf_info") | Some("pdf_page") => 120,
             _ => 20,
         };
         let timeout = TimeoutGuard::arm(self.child.id(), timeout_secs);

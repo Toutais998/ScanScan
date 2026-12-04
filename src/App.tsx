@@ -9,7 +9,10 @@ import { TitleBar } from "./components/TitleBar";
 import type {
   FormulaResult,
   ImagePayload,
+  LoadedInput,
   Mode,
+  PdfPayload,
+  PdfViewState,
   RuntimeStatus,
   Settings,
   TableResult,
@@ -33,6 +36,8 @@ export default function App() {
   const [settings, setSettings] = useState<Settings | null>(null);
   const [runtime, setRuntime] = useState<RuntimeStatus>(EMPTY_RUNTIME);
   const [image, setImage] = useState<ImagePayload | null>(null);
+  const [pdfDoc, setPdfDoc] = useState<PdfViewState | null>(null);
+  const [pageLoading, setPageLoading] = useState(false);
   const [textResult, setTextResult] = useState<TextResult | null>(null);
   const [formulaResult, setFormulaResult] = useState<FormulaResult | null>(null);
   const [tableResult, setTableResult] = useState<TableResult | null>(null);
@@ -44,10 +49,12 @@ export default function App() {
   const busyRef = useRef<Mode | null>(null);
   const imageRef = useRef<ImagePayload | null>(null);
   const modeRef = useRef<Mode>("text");
+  const pageLoadingRef = useRef(false);
 
   busyRef.current = busy;
   imageRef.current = image;
   modeRef.current = mode;
+  pageLoadingRef.current = pageLoading;
 
   const refreshRuntime = useCallback(async () => {
     try {
@@ -113,8 +120,9 @@ export default function App() {
   }, []);
 
   const applyImage = useCallback(async (payload: ImagePayload) => {
-    if (busyRef.current) return;
+    if (busyRef.current || pageLoadingRef.current) return;
     setImage(payload);
+    setPdfDoc(null);
     setTextResult(null);
     setFormulaResult(null);
     setTableResult(null);
@@ -122,15 +130,41 @@ export default function App() {
     setError(null);
   }, []);
 
+  const applyPdf = useCallback(async (payload: PdfPayload) => {
+    if (busyRef.current || pageLoadingRef.current) return;
+    setImage(payload.page);
+    setPdfDoc({
+      docId: payload.docId,
+      pageCount: payload.pageCount,
+      pageIndex: payload.pageIndex,
+    });
+    setTextResult(null);
+    setFormulaResult(null);
+    setTableResult(null);
+    setRows([]);
+    setError(null);
+  }, []);
+
+  const applyLoadedInput = useCallback(
+    async (input: LoadedInput) => {
+      if (input.kind === "pdf" && input.pdf) {
+        await applyPdf(input.pdf);
+      } else if (input.image) {
+        await applyImage(input.image);
+      }
+    },
+    [applyImage, applyPdf],
+  );
+
   const loadPath = useCallback(
     async (path: string) => {
       try {
-        await applyImage(await api.loadImagePath(path));
+        await applyLoadedInput(await api.loadInputPath(path));
       } catch (error) {
         setError(message(error));
       }
     },
-    [applyImage],
+    [applyLoadedInput],
   );
 
   const pasteImage = useCallback(async () => {
@@ -143,12 +177,43 @@ export default function App() {
 
   const pickImage = useCallback(async () => {
     try {
-      const picked = await api.pickImage();
-      if (picked) await applyImage(picked);
+      const picked = await api.pickInput();
+      if (picked) await applyLoadedInput(picked);
     } catch (error) {
       setError(message(error));
     }
-  }, [applyImage]);
+  }, [applyLoadedInput]);
+
+  const changePdfPage = useCallback(
+    async (nextIndex: number) => {
+      const document = pdfDoc;
+      if (
+        !document ||
+        busyRef.current ||
+        pageLoadingRef.current ||
+        nextIndex < 0 ||
+        nextIndex >= document.pageCount
+      ) {
+        return;
+      }
+      setPageLoading(true);
+      setError(null);
+      try {
+        const page = await api.loadPdfPage(document.docId, nextIndex);
+        setImage(page);
+        setPdfDoc({ ...document, pageIndex: nextIndex });
+        setTextResult(null);
+        setFormulaResult(null);
+        setTableResult(null);
+        setRows([]);
+      } catch (error) {
+        setError(message(error));
+      } finally {
+        setPageLoading(false);
+      }
+    },
+    [pdfDoc],
+  );
 
   const recognize = useCallback(async () => {
     const currentImage = imageRef.current;
@@ -237,6 +302,12 @@ export default function App() {
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "o") {
         event.preventDefault();
         void pickImage();
+      } else if (!editing && pdfDoc && event.key === "PageDown") {
+        event.preventDefault();
+        void changePdfPage(pdfDoc.pageIndex + 1);
+      } else if (!editing && pdfDoc && event.key === "PageUp") {
+        event.preventDefault();
+        void changePdfPage(pdfDoc.pageIndex - 1);
       } else if ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === "v" && !editing) {
         event.preventDefault();
         void pasteImage();
@@ -244,7 +315,7 @@ export default function App() {
     }
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
-  }, [recognize, pickImage, pasteImage, settingsOpen, switchMode]);
+  }, [recognize, pickImage, pasteImage, settingsOpen, switchMode, pdfDoc, changePdfPage]);
 
   async function exportFile(kind: "txt" | "xlsx") {
     if (!rows.length) return;
@@ -273,13 +344,17 @@ export default function App() {
         >
           <SourceCard
             image={image}
+            pdf={pdfDoc}
             dragOver={dragOver}
-            busy={!!busy}
+            busy={!!busy || pageLoading}
+            pageLoading={pageLoading}
+            onPdfPage={(index) => void changePdfPage(index)}
             onPaste={() => void pasteImage()}
             onPick={() => void pickImage()}
             onClear={() => {
               if (busy) return;
               setImage(null);
+              setPdfDoc(null);
               setTextResult(null);
               setFormulaResult(null);
               setTableResult(null);
@@ -290,7 +365,7 @@ export default function App() {
           <ResultPane
             mode={mode}
             hasImage={!!image}
-            busy={busy === mode}
+            busy={busy === mode || pageLoading}
             error={error}
             warning={null}
             textResult={textResult}

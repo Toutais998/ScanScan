@@ -514,6 +514,39 @@
   margin-right: 3px;
 }
 
+.pdf-pager {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin-right: 4px;
+}
+.pdf-pager .badge {
+  height: 18px;
+  padding: 0 6px;
+  letter-spacing: 0.02em;
+}
+.pdf-pager .btn-icon {
+  width: 24px;
+  height: 24px;
+}
+.pdf-page-label {
+  min-width: 44px;
+  text-align: center;
+  font-variant-numeric: tabular-nums;
+}
+.page-loading {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  background: color-mix(in srgb, var(--bg-0) 55%, transparent);
+  color: var(--text-2);
+  font-size: 12px;
+  z-index: 2;
+}
+
 .image-field {
   position: relative;
   flex: 1;

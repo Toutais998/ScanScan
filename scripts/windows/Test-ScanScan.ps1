@@ -43,8 +43,17 @@ Check 'WebView2 运行时存在' ($null -ne $webview -and $webview.pv) $webview.
 
 $sidecarPython = Join-Path $RepoRoot 'sidecar\.venv\Scripts\python.exe'
 $tableModel = Join-Path $RepoRoot 'sidecar\models\slanet-plus.onnx'
+$pdfSample = Join-Path $RepoRoot 'assets\samples\sample_multipage.pdf'
 Check 'OCR sidecar Python 存在' (Test-Path $sidecarPython) $sidecarPython
 Check 'RapidTable 本地模型存在' (Test-Path $tableModel) $tableModel
+Check '多页 PDF 样例存在' (Test-Path $pdfSample) $pdfSample
+$pymupdfOk = $false
+if (Test-Path $sidecarPython) {
+    & $sidecarPython -c "import pymupdf" 2>$null
+    $pymupdfOk = ($LASTEXITCODE -eq 0)
+}
+Check 'PyMuPDF 已安装（PDF 支持）' $pymupdfOk
+
 
 $texPython = 'D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe'
 $texModel = 'D:\Code\Project\Python\TexTeller\hf_texteller'

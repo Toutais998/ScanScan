@@ -4,7 +4,7 @@
 >
 > 文件在：D:\Code\Project\Parttime_Project\ScanScan\src-tauri\target\release\scanscan.exe
 
-ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或拖入图片，即可完成**中文文本识别**、**公式转 LaTeX** 和**表格转 TXT / Excel**。识别完成后默认自动写入 Windows 剪贴板，并在屏幕右下角弹出 **3 秒**进度提示。
+ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或拖入**图片/PDF**，即可完成**中文文本识别**、**公式转 LaTeX** 和**表格转 TXT / Excel**。识别完成后默认自动写入 Windows 剪贴板，并在屏幕右下角弹出 **3 秒**进度提示。
 
 ![文本识别结果](screenshots/ui-text-result.png)
 
@@ -27,7 +27,7 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 
 ### 1. 文本识别
 
-- 支持 **粘贴剪贴板图片**、**拖放图片**、**打开本地图片**三种输入方式；
+- 支持 **粘贴剪贴板图片**、**拖放图片/PDF**、**打开本地图片/PDF** 三种输入方式；PDF 会按页渲染，可切换页码后识别当前页；
 - 默认使用 **RapidOCR 3.10（PP-OCRv6 small，ONNX Runtime，CPU）**，对中文混排、标点、数字的准确率明显优于系统 OCR；
 - 可在设置中切换到 **Windows 本机 OCR** 快路径（约 0.1 秒，但中文准确率较低）；任一引擎失败/空结果会自动回退到另一引擎；
 - 识别完成后默认自动复制到 Windows 剪贴板，并弹出 **3 秒**提示窗；进度条从左到右匀速填满，恰好 3 秒后自动消失；
@@ -52,7 +52,8 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 - 全局热键 **`Alt+Shift+O`**：不打开主窗口，直接识别剪贴板图片 → 自动复制 → 弹出 3 秒提示；
 - 托盘菜单：打开主窗口、识别剪贴板图片、退出；关闭主窗口默认最小化到托盘；
 - 无边框主窗口、深色/浅色/跟随系统主题、可拖拽、可调整大小；
-- 所有识别均为本地推理，不上传图片，不需要登录。
+- 所有识别均为本地推理，不上传图片/PDF，不需要登录。
+- **PDF 拖入**：拖入或选择 PDF 后自动渲染第 1 页；原图卡片右上角可切换上一页/下一页，识别始终针对当前页。PDF 渲染使用 sidecar 内置的 PyMuPDF（200 DPI），加密 PDF 会给出提示。
 
 ## 截图
 
@@ -63,6 +64,10 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 | 表格识别                                 | 设置与诊断                           |
 | ---------------------------------------- | ------------------------------------ |
 | ![表格](screenshots/ui-table-result.png) | ![设置](screenshots/ui-settings.png) |
+
+| PDF 分页（第 2 页） | PDF 表格页 |
+| --- | --- |
+| ![PDF 分页](screenshots/ui-pdf-page2.png) | ![PDF 表格](screenshots/ui-pdf-table.png) |
 
 ![3 秒复制提示](screenshots/ui-toast.png)
 
@@ -89,6 +94,7 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 - 前后端通过 Tauri `invoke` 命令通信；图片只在前端与 Rust 之间传一次预览，识别时由 Rust 写入 ASCII 临时文件交给 Python，避免大图反复 base64。
 - Python worker 长驻、模型只加载一次；请求带自增 `id`，Rust 串行等待对应响应；进程崩溃后下次请求自动重启。
 - OCR/表格 worker 与公式 worker 分离：一个负责 ONNX CPU，一个负责 CUDA，互不阻塞。
+- PDF 由 OCR worker 内的 PyMuPDF 在本地按页渲染成 PNG（默认 200 DPI），再走与图片相同的文本/表格/公式识别链路；Rust 只维护 PDF 路径、总页数和文档 ID，页面按需加载。
 
 ## OCR 选型（2026-12 实测）
 
@@ -131,7 +137,7 @@ npm install
 pwsh -ExecutionPolicy Bypass -File .\sidecar\setup_sidecar.ps1
 ```
 
-脚本会：创建 `sidecar\.venv`（Python 3.13）→ 安装 `rapidocr==3.10.0`、`rapid-table==3.0.2`、`tqdm` → 预下载并复制 `slanet-plus.onnx` 到 `sidecar\models\` → 预热 OCR 模型。首次执行需要联网下载 Python 包。
+脚本会：创建 `sidecar\.venv`（Python 3.13）→ 安装 `rapidocr==3.10.0`、`rapid-table==3.0.2`、`tqdm`、`pymupdf` → 预下载并复制 `slanet-plus.onnx` 到 `sidecar\models\` → 预热 OCR 模型并验证 PDF 支持。首次执行需要联网下载 Python 包。
 
 ### 3. 配置 TexTeller（公式功能）
 
@@ -193,7 +199,7 @@ npm run tauri dev
 ## 使用方式
 
 1. 打开 ScanScan；左侧选择「文本 / 公式 / 表格」。
-2. 点击「粘贴」读取剪贴板图片，或拖放/打开文件；
+2. 点击「粘贴」读取剪贴板图片，或拖放/打开图片、PDF；PDF 在原图卡片右上角切换页码；
 3. 点击「识别」，或按 `Ctrl+Enter`；
 4. 文本模式：自动复制 + 3 秒右下角提示；结果可编辑后再次复制；
 5. 公式模式：检查 LaTeX 与预览后复制；
@@ -214,6 +220,7 @@ Toast 是独立的透明置顶窗口：文字内容 + 底部 3px 进度条。进
 | `Ctrl+Enter`     | 开始识别                                                   |
 | `Ctrl+1 / 2 / 3` | 切换文本 / 公式 / 表格                                     |
 | `Ctrl+,`         | 打开设置                                                   |
+| `PageUp/PageDown` | 加载 PDF 后切换上一页/下一页                               |
 | `Esc`            | 关闭设置                                                   |
 
 ## 设置与配置文件
@@ -241,12 +248,13 @@ Toast 是独立的透明置顶窗口：文字内容 + 底部 3px 进度条。进
 ## 已知限制
 
 - **没有区域截图功能**：当前依赖截图工具/系统截图进入剪贴板，或拖入文件；
-- **没有 PDF / 批量队列**：v1 聚焦单图三模式；
+- **没有批量队列**：PDF 当前按页识别，不能一次性识别全部页；v1 聚焦单图/单页三模式；
+- **加密 PDF**：暂不支持密码保护的 PDF；
 - **未生成安装包**：`bundle.active=false`，仅提供 exe（NSIS 中文配置已预置）；PyInstaller/portable sidecar 打包是后续工作；
 - **TexTeller 与 sidecar 未打进 exe**：当前依赖本机 Python 环境；换机部署需按上文准备 sidecar 与 TexTeller；
 - **Windows 本机 OCR** 依赖系统 zh-CN 语言包；缺失时自动回退 RapidOCR；
 - **复杂表格**（严重合并单元格、手写表格）识别可能错位，UI 提供可编辑单元格兜底；
-- 首次 `setup_sidecar.ps1` 需要联网安装 Python 包；安装完成后识别全程离线。
+- 首次 `setup_sidecar.ps1` 需要联网安装 Python 包（含 PyMuPDF）；安装完成后识别全程离线。
 
 ## 故障排查
 

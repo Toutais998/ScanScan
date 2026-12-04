@@ -20,6 +20,25 @@ export interface ImagePayload {
   dataUrl: string;
 }
 
+export interface PdfPayload {
+  docId: string;
+  pageCount: number;
+  pageIndex: number;
+  page: ImagePayload;
+}
+
+export interface PdfViewState {
+  docId: string;
+  pageCount: number;
+  pageIndex: number;
+}
+
+export interface LoadedInput {
+  kind: "image" | "pdf";
+  image?: ImagePayload | null;
+  pdf?: PdfPayload | null;
+}
+
 export interface TextResult {
   text: string;
   engine: string;

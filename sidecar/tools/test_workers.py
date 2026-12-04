@@ -38,6 +38,8 @@ run_worker(
     [
         (1, {"op": "text", "image": str(ROOT / "assets/samples/text_zh.png")}),
         (2, {"op": "table", "image": str(ROOT / "assets/samples/table_zh.png")}),
+        (3, {"op": "pdf_info", "path": str(ROOT / "assets/samples/sample_multipage.pdf")}),
+        (4, {"op": "pdf_page", "path": str(ROOT / "assets/samples/sample_multipage.pdf"), "page": 0}),
     ],
 )
 

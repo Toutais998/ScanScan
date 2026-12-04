@@ -7,6 +7,7 @@ mod toast;
 mod workers;
 
 use serde::Serialize;
+use std::collections::HashMap;
 use std::path::PathBuf;
 use std::sync::atomic::AtomicU64;
 use std::sync::Mutex;
@@ -39,12 +40,18 @@ pub struct RuntimeStatus {
     pub warnings: Vec<String>,
 }
 
+pub struct PdfDocument {
+    pub path: PathBuf,
+    pub page_count: u32,
+}
+
 pub struct AppState {
     pub root: PathBuf,
     pub settings_path: PathBuf,
     pub log_dir: PathBuf,
     pub settings: Mutex<settings::Settings>,
     pub images: images::ImageStore,
+    pub pdfs: Mutex<HashMap<String, PdfDocument>>,
     pub ocr_worker: Mutex<Option<workers::Worker>>,
     pub formula_worker: Mutex<Option<workers::Worker>>,
     pub runtime: Mutex<RuntimeStatus>,
@@ -188,6 +195,7 @@ pub fn run() {
                 log_dir,
                 settings: Mutex::new(settings.clone()),
                 images: images::ImageStore::new(),
+                pdfs: Mutex::new(HashMap::new()),
                 ocr_worker: Mutex::new(None),
                 formula_worker: Mutex::new(None),
                 runtime: Mutex::new(RuntimeStatus {
@@ -234,8 +242,9 @@ pub fn run() {
         })
         .invoke_handler(tauri::generate_handler![
             commands::load_clipboard_image,
-            commands::pick_image,
-            commands::load_image_path,
+            commands::pick_input,
+            commands::load_input_path,
+            commands::load_pdf_page,
             commands::recognize_text,
             commands::recognize_formula,
             commands::recognize_table,

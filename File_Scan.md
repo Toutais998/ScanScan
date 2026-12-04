@@ -14,10 +14,12 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | 前端类型检查 + 构建 | `npm run build` | ✅ 通过（`tsc --noEmit` + Vite 8） |
 | 后端编译 | `cargo check --manifest-path src-tauri/Cargo.toml`（vcvars64） | ✅ 通过 |
 | Rust 单元测试 | `cargo test --manifest-path src-tauri/Cargo.toml --lib` | ✅ 3 passed（native OCR / TXT / XLSX） |
-| Python worker 冒烟 | `sidecar\.venv\Scripts\python.exe sidecar\tools\test_workers.py` | ✅ text/table/formula 均 `ok:true` |
+| Python worker 冒烟 | `sidecar\.venv\Scripts\python.exe sidecar\tools\test_workers.py` | ✅ text/table/formula/PDF info/page 均 `ok:true` |
+| PDF 渲染 + OCR 冒烟 | `sidecar\.venv\Scripts\python.exe sidecar\tools\test_pdf_worker.py` | ✅ 3 页 PDF、中文路径副本、第 1 页 OCR 均 PASS |
 | 全局热键端到端 | `scripts\e2e_smoke.ps1`（debug 与 release 各一次） | ✅ PASS（剪贴板图片 → OCR → 复制 → Toast；release 902 ms） |
 | 三模式 UI + 截图 | `scripts\e2e_modes.ps1` | ✅ 文本 91 字/5 行，表格 5×4、公式 GPU |
-| Release 构建 | `scripts\windows\Build-ScanScan.ps1` | ✅ 生成 `src-tauri\target\release\scanscan.exe`（6.29 MB，已 strip） |
+| PDF UI + 分页 | `scripts\e2e_pdf.ps1` | ✅ 文件选择加载 PDF；1/3 → 2/3 → 3/3 翻页；文本/公式/表格分别识别成功 |
+| Release 构建 | `scripts\windows\Build-ScanScan.ps1` | ✅ 生成 `src-tauri\target\release\scanscan.exe`（6.32 MB，已 strip） |
 | Windows 本地集成 | `scripts\windows\Install-ScanScan.ps1` | ✅ 保留桌面快捷方式（哈希不变）；创建中文开始菜单快捷方式 |
 | Windows 本地化验证 | `scripts\windows\Test-ScanScan.ps1 -CheckSingleInstance` | ✅ 全部 PASS；单实例仅 1 个进程；无已跟踪文件被删除；darwin 引用 41 处保留 |
 | 单实例下 release E2E | `scripts\e2e_smoke.ps1 -Exe ...release...` | ✅ PASS（热键识别 + 自动复制 + Toast） |
@@ -26,7 +28,7 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 
 **已验证的环境**：Ryzen 7 5800X / RTX 3070 8 GB / Windows 11 / WebView2 158 / Rust 1.98 MSVC / Node 24 / Python 3.13 sidecar / TexTeller Py3.13 + torch cu126。
 
-**未覆盖/未自动化的验证**：worker 超时/崩溃注入、并发识别中换图、剪贴板竞争、设置持久化重启、125%/150% DPI、副屏 Toast、干净机器离线启动、安装包。详见 `docs/reviews/ARCH_REVIEW.md` §4。
+**未覆盖/未自动化的验证**：真实鼠标拖放事件（PDF/图片拖放与文件选择共用 `load_input_path`/`load_input_sync`，本轮 UI 测试走文件选择）、worker 超时/崩溃注入、并发识别中换图、剪贴板竞争、设置持久化重启、125%/150% DPI、副屏 Toast、干净机器离线启动、安装包。详见 `docs/reviews/ARCH_REVIEW.md` §4。
 
 ## 3. 关键运行路径
 
@@ -40,7 +42,7 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | OCR/表格模型 | `sidecar\models\slanet-plus.onnx`（RapidOCR 模型随 `rapidocr` wheel） |
 | TexTeller Python | `D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe`（默认，可在设置中修改） |
 | TexTeller 模型 | `D:\Code\Project\Python\TexTeller\hf_texteller`（默认） |
-| 截图/证据 | `screenshots\ui-text-result.png`、`ui-formula-result.png`、`ui-table-result.png`、`ui-settings.png`、`ui-toast.png`、`ui-main-dark.png`、`clipboard-result.txt` |
+| 截图/证据 | `screenshots\ui-text-result.png`、`ui-formula-result.png`、`ui-table-result.png`、`ui-settings.png`、`ui-toast.png`、`ui-main-dark.png`、`ui-pdf*.png`、`clipboard-result.txt` |
 
 ## 4. 仓库文件清单
 
@@ -100,13 +102,15 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 
 | 文件 | 行数 | 作用 |
 | --- | --- | --- |
-| `ocr_worker.py` | 241 | RapidOCR + RapidTable JSONL worker；HTML 表格归一化、行排序、stderr 日志重定向 |
+| `ocr_worker.py` | ~300 | RapidOCR + RapidTable + PyMuPDF JSONL worker；HTML 表格归一化、PDF 分页渲染、行排序、stderr 日志重定向 |
 | `formula_worker.py` | 119 | TexTeller 常驻 worker；CUDA、离线环境变量、LaTeX 清洗 |
-| `requirements.txt` | — | `rapidocr==3.10.0`、`rapid-table==3.0.2`、`tqdm==4.70.1` |
+| `requirements.txt` | — | `rapidocr==3.10.0`、`rapid-table==3.0.2`、`tqdm==4.70.1`、`pymupdf==2.2` |
 | `setup_sidecar.ps1` | 45 | 创建 `sidecar\.venv`（Py3.13）、装依赖、预置表格模型、预热 |
 | `models/slanet-plus.onnx` | 7.4 MB | RapidTable 表格结构模型（离线必需） |
-| `tools/test_workers.py` | — | 三个 worker 的协议冒烟测试 |
+| `tools/test_workers.py` | — | 三个 worker 的协议冒烟测试（含 PDF info/page） |
+| `tools/test_pdf_worker.py` | — | 多页 PDF 渲染 + 中文路径 + 页内 OCR 测试 |
 | `tools/make_samples.py` | — | 生成中文文本/表格/公式测试图 |
+| `tools/make_sample_pdf.py` | — | 由样图生成 3 页 PDF 测试文件 |
 
 ### 4.5 脚本与资源 `scripts/`, `assets/`
 
@@ -115,10 +119,12 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | `assets/samples/text_zh.png` | 1000×380 中文单据样图 |
 | `assets/samples/table_zh.png` | 850×460 4×5 中文表格样图 |
 | `assets/samples/formula.png` | 含积分/求和的公式样图 |
+| `assets/samples/sample_multipage.pdf` | 3 页 PDF（文本/公式/表格）测试文件 |
 | `scripts/windows/Build-ScanScan.ps1` | Windows 本地 release 构建（自动定位 MSVC，不碰快捷方式） |
 | `scripts/windows/Install-ScanScan.ps1` | Windows 本地集成：默认保留桌面快捷方式，创建中文开始菜单快捷方式 |
 | `scripts/windows/Test-ScanScan.ps1` | 本地化验证：快捷方式、WebView2、sidecar、模型、单实例、Mac/跨平台内容保留 |
 | `scripts/e2e_smoke.ps1` | 全局热键 + 剪贴板 + Toast 端到端测试 |
+| `scripts/e2e_pdf.ps1` | PDF 文件选择、页码切换、文本/公式/表格识别 UI 测试 |
 | `scripts/e2e_modes.ps1` | 驱动真实窗口完成三模式并截图 |
 | `scripts/make_icons.py` | 生成 Tauri 图标 |
 | `scripts/set_clipboard_image.ps1`、`send_hotkey.ps1`、`send_keys.ps1` | E2E 辅助脚本（STA 剪贴板/按键） |
@@ -154,6 +160,7 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 6. **设置保存竞态**：逐键保存、响应 last-write-wins；建议 debounce + revision CAS。
 7. **Toast 多显示器**：当前固定主屏工作区右下；应跟随当前显示器。
 8. **表格识别**：复杂合并单元格/手写表格可能错位；UI 已提供可编辑兜底。
+9. **PDF 限制**：当前按页识别，不能一次识别全部页；加密 PDF 不支持；PDF 页面渲染依赖 sidecar 的 PyMuPDF。
 
 ## 8. 复现命令
 

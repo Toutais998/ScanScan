@@ -19,6 +19,7 @@ import os
 import sys
 import time
 import traceback
+import base64
 from html.parser import HTMLParser
 from pathlib import Path
 
@@ -136,6 +137,63 @@ def sort_lines(boxes, texts):
     return [it[2] for it in items]
 
 
+def pdf_open(path):
+    """Open a PDF and return (pymupdf module, document). Raises friendly errors."""
+    try:
+        import pymupdf  # noqa: F401
+    except Exception as exc:  # pragma: no cover - depends on sidecar setup
+        raise RuntimeError(
+            "PDF 支持未安装：请在仓库根目录运行 sidecar/setup_sidecar.ps1 安装 pymupdf"
+        ) from exc
+    if not path or not Path(path).is_file():
+        raise FileNotFoundError(f"PDF file not found: {path}")
+    doc = pymupdf.open(path)
+    if doc.needs_pass:
+        doc.close()
+        raise RuntimeError("PDF 已加密，暂不支持密码保护的 PDF")
+    if doc.page_count < 1:
+        doc.close()
+        raise RuntimeError("PDF 没有可识别的页面")
+    return pymupdf, doc
+
+
+def pdf_info(path):
+    pymupdf, doc = pdf_open(path)
+    try:
+        meta = doc.metadata or {}
+        return {
+            "pageCount": int(doc.page_count),
+            "title": str(meta.get("title") or ""),
+        }
+    finally:
+        doc.close()
+
+
+def pdf_render_page(path, page_index, dpi=200):
+    pymupdf, doc = pdf_open(path)
+    try:
+        index = int(page_index)
+        if index < 0 or index >= doc.page_count:
+            raise IndexError(f"PDF 页码超出范围: {index + 1}/{doc.page_count}")
+        page = doc.load_page(index)
+        rect = page.rect
+        zoom = max(72.0, float(dpi)) / 72.0
+        longest = max(rect.width, rect.height) * zoom
+        if longest > 4000:
+            zoom *= 4000.0 / longest
+        pix = page.get_pixmap(matrix=pymupdf.Matrix(zoom, zoom), alpha=False)
+        png = pix.tobytes("png")
+        return {
+            "pageCount": int(doc.page_count),
+            "pageIndex": index,
+            "width": int(pix.width),
+            "height": int(pix.height),
+            "png": base64.b64encode(png).decode("ascii"),
+        }
+    finally:
+        doc.close()
+
+
 def main() -> None:
     import logging
 
@@ -187,6 +245,18 @@ def main() -> None:
             started = time.perf_counter()
             if op == "ping":
                 emit({"id": rid, "ok": True, "pong": True})
+                continue
+            if op == "pdf_info":
+                info = pdf_info(req.get("path"))
+                emit({"id": rid, "ok": True, **info, "ms": int((time.perf_counter() - started) * 1000)})
+                continue
+            if op == "pdf_page":
+                rendered = pdf_render_page(
+                    req.get("path"),
+                    req.get("page", 0),
+                    req.get("dpi", 200),
+                )
+                emit({"id": rid, "ok": True, **rendered, "ms": int((time.perf_counter() - started) * 1000)})
                 continue
             image = req.get("image")
             if not image or not Path(image).is_file():

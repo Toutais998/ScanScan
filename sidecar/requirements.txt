@@ -2,3 +2,4 @@
 rapidocr==3.10.0
 rapid-table==3.0.2
 tqdm==4.70.1
+pymupdf==2.2

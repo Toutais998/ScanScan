@@ -4,12 +4,16 @@ use crate::native_ocr;
 use crate::settings::Settings;
 use crate::toast;
 use crate::workers::{self, Kind};
-use crate::{AppState, RuntimeStatus};
+use crate::{AppState, PdfDocument, RuntimeStatus};
+use base64::{engine::general_purpose::STANDARD as BASE64, Engine as _};
 use serde::Serialize;
 use serde_json::json;
+use std::io::Read;
+use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::time::Instant;
 use tauri::{AppHandle, Manager};
+use uuid::Uuid;
 
 #[cfg(windows)]
 fn clipboard_sequence() -> u32 {
@@ -47,6 +51,23 @@ pub struct TableResult {
     pub ms: u64,
 }
 
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct PdfPayload {
+    pub doc_id: String,
+    pub page_count: u32,
+    pub page_index: u32,
+    pub page: ImagePayload,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct LoadedInput {
+    pub kind: String,
+    pub image: Option<ImagePayload>,
+    pub pdf: Option<PdfPayload>,
+}
+
 #[tauri::command]
 pub async fn load_clipboard_image(app: AppHandle) -> Result<ImagePayload, String> {
     tauri::async_runtime::spawn_blocking(move || {
@@ -57,32 +78,184 @@ pub async fn load_clipboard_image(app: AppHandle) -> Result<ImagePayload, String
     .map_err(|e| format!("读取剪贴板任务失败: {e}"))?
 }
 
-#[tauri::command]
-pub async fn pick_image(app: AppHandle) -> Result<Option<ImagePayload>, String> {
-    let picked = tauri::async_runtime::spawn_blocking(|| {
-        rfd::FileDialog::new()
-            .set_title("选择图片")
-            .add_filter("图片", &["png", "jpg", "jpeg", "webp", "bmp", "gif"])
-            .pick_file()
-    })
-    .await
-    .map_err(|e| format!("打开文件选择器失败: {e}"))?;
-    let Some(path) = picked else {
-        return Ok(None);
-    };
-    let bytes = std::fs::read(&path).map_err(|e| format!("读取图片失败: {e}"))?;
+fn is_pdf_file(path: &Path) -> bool {
+    if path
+        .extension()
+        .and_then(|extension| extension.to_str())
+        .map(|extension| extension.eq_ignore_ascii_case("pdf"))
+        .unwrap_or(false)
+    {
+        return true;
+    }
+    let mut header = [0u8; 5];
+    std::fs::File::open(path)
+        .and_then(|mut file| file.read_exact(&mut header))
+        .is_ok()
+        && &header == b"%PDF-"
+}
+
+fn worker_error(response: &serde_json::Value, fallback: &str) -> String {
+    response
+        .get("error")
+        .and_then(|value| value.as_str())
+        .unwrap_or(fallback)
+        .to_string()
+}
+
+fn pdf_info_sync(app: &AppHandle, path: &Path) -> Result<u32, String> {
+    let response = workers::call(
+        app,
+        Kind::Ocr,
+        json!({ "op": "pdf_info", "path": path.to_string_lossy() }),
+    )?;
+    if response.get("ok").and_then(|value| value.as_bool()) != Some(true) {
+        return Err(worker_error(&response, "PDF 打开失败"));
+    }
+    response
+        .get("pageCount")
+        .and_then(|value| value.as_u64())
+        .map(|count| count as u32)
+        .filter(|count| *count > 0)
+        .ok_or_else(|| "PDF 没有可识别的页面".to_string())
+}
+
+fn pdf_page_sync(app: &AppHandle, path: &Path, page_index: u32) -> Result<ImagePayload, String> {
+    let response = workers::call(
+        app,
+        Kind::Ocr,
+        json!({
+            "op": "pdf_page",
+            "path": path.to_string_lossy(),
+            "page": page_index,
+            "dpi": 200,
+        }),
+    )?;
+    if response.get("ok").and_then(|value| value.as_bool()) != Some(true) {
+        return Err(worker_error(&response, "PDF 页面渲染失败"));
+    }
+    let png_base64 = response
+        .get("png")
+        .and_then(|value| value.as_str())
+        .ok_or_else(|| "PDF 页面渲染结果为空".to_string())?;
+    let png = BASE64
+        .decode(png_base64)
+        .map_err(|error| format!("PDF 页面解码失败: {error}"))?;
     let state = app.state::<AppState>();
-    state.images.insert_bytes(&bytes).map(Some)
+    state.images.insert_bytes(&png)
+}
+
+fn load_pdf_sync(app: &AppHandle, path: &Path) -> Result<PdfPayload, String> {
+    if !path.is_file() {
+        return Err(format!("PDF 文件不存在: {}", path.display()));
+    }
+    let page_count = pdf_info_sync(app, path)?;
+    let page = pdf_page_sync(app, path, 0)?;
+    let doc_id = Uuid::new_v4().to_string();
+    let canonical = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let state = app.state::<AppState>();
+    {
+        let mut pdfs = state
+            .pdfs
+            .lock()
+            .map_err(|_| "PDF 文档锁失败".to_string())?;
+        if pdfs.len() >= 8 {
+            if let Some(oldest) = pdfs.keys().next().cloned() {
+                pdfs.remove(&oldest);
+            }
+        }
+        pdfs.insert(
+            doc_id.clone(),
+            PdfDocument {
+                path: canonical,
+                page_count,
+            },
+        );
+    }
+    Ok(PdfPayload {
+        doc_id,
+        page_count,
+        page_index: 0,
+        page,
+    })
+}
+
+fn load_pdf_page_sync(
+    app: &AppHandle,
+    doc_id: &str,
+    page_index: u32,
+) -> Result<ImagePayload, String> {
+    let (path, page_count) = {
+        let state = app.state::<AppState>();
+        let pdfs = state
+            .pdfs
+            .lock()
+            .map_err(|_| "PDF 文档锁失败".to_string())?;
+        let document = pdfs
+            .get(doc_id)
+            .ok_or_else(|| "PDF 已失效，请重新拖入".to_string())?;
+        (document.path.clone(), document.page_count)
+    };
+    if page_index >= page_count {
+        return Err(format!("PDF 页码超出范围: {}/{}", page_index + 1, page_count));
+    }
+    pdf_page_sync(app, &path, page_index)
+}
+
+fn load_input_sync(app: &AppHandle, path: &Path) -> Result<LoadedInput, String> {
+    if is_pdf_file(path) {
+        return Ok(LoadedInput {
+            kind: "pdf".to_string(),
+            image: None,
+            pdf: Some(load_pdf_sync(app, path)?),
+        });
+    }
+    let bytes = std::fs::read(path).map_err(|error| format!("读取文件失败: {error}"))?;
+    let image = app.state::<AppState>().images.insert_bytes(&bytes)?;
+    Ok(LoadedInput {
+        kind: "image".to_string(),
+        image: Some(image),
+        pdf: None,
+    })
 }
 
 #[tauri::command]
-pub async fn load_image_path(app: AppHandle, path: String) -> Result<ImagePayload, String> {
-    let bytes = tauri::async_runtime::spawn_blocking(move || std::fs::read(path))
+pub async fn pick_input(app: AppHandle) -> Result<Option<LoadedInput>, String> {
+    let picked = tauri::async_runtime::spawn_blocking(|| {
+        rfd::FileDialog::new()
+            .set_title("选择图片或 PDF")
+            .add_filter("图片或 PDF", &["png", "jpg", "jpeg", "webp", "bmp", "gif", "pdf"])
+            .pick_file()
+    })
+    .await
+    .map_err(|error| format!("打开文件选择器失败: {error}"))?;
+    let Some(path) = picked else {
+        return Ok(None);
+    };
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || load_input_sync(&app, &path))
         .await
-        .map_err(|e| format!("读取图片任务失败: {e}"))?
-        .map_err(|e| format!("读取图片失败: {e}"))?;
-    let state = app.state::<AppState>();
-    state.images.insert_bytes(&bytes)
+        .map_err(|error| format!("读取文件任务失败: {error}"))?
+        .map(Some)
+}
+
+#[tauri::command]
+pub async fn load_input_path(app: AppHandle, path: String) -> Result<LoadedInput, String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || load_input_sync(&app, Path::new(&path)))
+        .await
+        .map_err(|error| format!("读取文件任务失败: {error}"))?
+}
+
+#[tauri::command]
+pub async fn load_pdf_page(
+    app: AppHandle,
+    doc_id: String,
+    page_index: u32,
+) -> Result<ImagePayload, String> {
+    let app = app.clone();
+    tauri::async_runtime::spawn_blocking(move || load_pdf_page_sync(&app, &doc_id, page_index))
+        .await
+        .map_err(|error| format!("加载 PDF 页面失败: {error}"))?
 }
 
 fn rapid_text(app: &AppHandle, png: &[u8]) -> Result<String, String> {

@@ -2,6 +2,7 @@ import { invoke } from "@tauri-apps/api/core";
 import type {
   FormulaResult,
   ImagePayload,
+  LoadedInput,
   RuntimeStatus,
   Settings,
   TableResult,
@@ -21,8 +22,10 @@ async function call<T>(command: string, args?: Record<string, unknown>): Promise
 
 export const api = {
   loadClipboardImage: () => call<ImagePayload>("load_clipboard_image"),
-  pickImage: () => call<ImagePayload | null>("pick_image"),
-  loadImagePath: (path: string) => call<ImagePayload>("load_image_path", { path }),
+  pickInput: () => call<LoadedInput | null>("pick_input"),
+  loadInputPath: (path: string) => call<LoadedInput>("load_input_path", { path }),
+  loadPdfPage: (docId: string, pageIndex: number) =>
+    call<ImagePayload>("load_pdf_page", { docId, pageIndex }),
   recognizeText: (imageId: string, engine?: TextEngine) =>
     call<TextResult>("recognize_text", { imageId, engine: engine ?? null }),
   recognizeFormula: (imageId: string) =>

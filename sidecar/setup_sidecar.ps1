@@ -40,6 +40,9 @@ print('table model:', dst, dst.stat().st_size if dst.is_file() else 'MISSING')
 Write-Host "==> Warm-up OCR models" -ForegroundColor Cyan
 & $Python -c "from rapidocr import RapidOCR; RapidOCR(); print('RapidOCR ready')"
 
+Write-Host "==> Verify PDF support (PyMuPDF)" -ForegroundColor Cyan
+& $Python -c "import pymupdf; print('PyMuPDF ready', getattr(pymupdf, '__version__', ''))"
+
 Write-Host ""
 Write-Host "Sidecar ready: $Python" -ForegroundColor Green
 Write-Host "TexTeller formula backend is configured separately in ScanScan Settings."
