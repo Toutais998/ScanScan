@@ -157,7 +157,30 @@ $bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
 cmd /c "call `"$bat`" >nul 2>&1 && npm run tauri build"
 ```
 
-产物：`src-tauri\target\release\scanscan.exe`。当前 `bundle.active=false`，只生成可执行文件，不生成 MSI/NSIS 安装包。
+产物：`src-tauri\target\release\scanscan.exe`。当前 `bundle.active=false`，只生成可执行文件；NSIS 安装包配置已按简体中文预置，但尚未启用。
+
+### 5. Windows 本地化部署（推荐）
+
+本机使用无需安装器，直接使用 Windows 本地化脚本即可：
+
+```powershell
+# 1) 自动找到 MSVC、构建 release
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Build-ScanScan.ps1
+
+# 2) 创建中文开始菜单快捷方式；默认原样保留桌面快捷方式
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Install-ScanScan.ps1
+
+# 3) 校验快捷方式、WebView2、sidecar、模型以及 Mac/跨平台内容未被删除
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Test-ScanScan.ps1 -CheckSingleInstance
+```
+
+本地化说明：
+
+- 现有的 `C:\Users\Administrator\Desktop\scanscan.lnk` 会被**原样保留**；脚本只在快捷方式缺失时创建，只有显式传入 `-RepairDesktopShortcut` 才会重建它。
+- 生成中文开始菜单快捷方式 `ScanScan 本地识别.lnk`，不覆盖/删除其他快捷方式。
+- 已启用**单实例启动**：再次双击 exe/快捷方式只会聚焦已有窗口，不会再启动第二套托盘和 Python worker。
+- Windows 应用元数据（发布者、版权、简短/详细描述）和 NSIS 简体中文语言配置已写入 `tauri.conf.json`；当前仍只产出 exe，安装包留待后续启用。
+- **跨平台内容保留**：未删除任何 macOS/Linux 文件或配置，`package-lock.json` 中的 `darwin` 可选依赖保持原样；本仓库运行时仍以 Windows 为目标。
 
 开发调试：
 
@@ -219,7 +242,7 @@ Toast 是独立的透明置顶窗口：文字内容 + 底部 3px 进度条。进
 
 - **没有区域截图功能**：当前依赖截图工具/系统截图进入剪贴板，或拖入文件；
 - **没有 PDF / 批量队列**：v1 聚焦单图三模式；
-- **未生成安装包**：`bundle.active=false`，仅提供 exe；PyInstaller/portable sidecar 打包是后续工作；
+- **未生成安装包**：`bundle.active=false`，仅提供 exe（NSIS 中文配置已预置）；PyInstaller/portable sidecar 打包是后续工作；
 - **TexTeller 与 sidecar 未打进 exe**：当前依赖本机 Python 环境；换机部署需按上文准备 sidecar 与 TexTeller；
 - **Windows 本机 OCR** 依赖系统 zh-CN 语言包；缺失时自动回退 RapidOCR；
 - **复杂表格**（严重合并单元格、手写表格）识别可能错位，UI 提供可编辑单元格兜底；

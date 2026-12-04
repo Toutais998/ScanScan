@@ -62,8 +62,7 @@ Key backend modules:
 Always build the Rust side inside an MSVC environment:
 
 ```powershell
-$bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
-cmd /c "call `"$bat`" >nul 2>&1 && npm run tauri build"
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Build-ScanScan.ps1
 ```
 
 - Release output: `src-tauri/target/release/scanscan.exe` (bundle.active is false; no installer yet).
@@ -78,6 +77,17 @@ pwsh -ExecutionPolicy Bypass -File .\sidecar\setup_sidecar.ps1
 ```
 
 Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-table==3.0.2`, `tqdm`, preloads/copies `sidecar\models\slanet-plus.onnx`, and warms RapidOCR. First run needs network; runtime recognition is offline.
+
+## 4.1 Windows localization and desktop integration
+
+- Release builds must keep the executable path `src-tauri/target/release/scanscan.exe` stable: the user's desktop shortcut `C:\Users\Administrator\Desktop\scanscan.lnk` points there. Do not delete or move that shortcut as part of build/cleanup.
+- Windows helper scripts live in `scripts/windows/`:
+  - `Build-ScanScan.ps1` — locates MSVC/vcvars, builds release/debug; does not touch shortcuts.
+  - `Install-ScanScan.ps1` — preserves an existing desktop shortcut by default (hash must not change), creates the Chinese Start Menu shortcut only if absent. `-RepairDesktopShortcut` is the only opt-in way to rebuild the desktop shortcut.
+  - `Test-ScanScan.ps1` — verifies exe, both shortcuts, WebView2, sidecar/model paths, no deleted tracked files, darwin optional deps still present, and optional single-instance behavior.
+- Single-instance launch is enabled via `tauri-plugin-single-instance`; the second launch focuses the existing window.
+- Windows metadata/NSIS localization is stored in `tauri.conf.json`: `publisher`, `copyright`, Chinese `shortDescription`/`longDescription`, and `bundle.windows.nsis.languages = ["SimpChinese"]`. `bundle.active` remains `false` for now; do not enable an installer without bundling/pointing to the Python sidecar and TexTeller dependencies.
+- **Cross-platform preservation rule**: never delete macOS/Linux files, platform-conditional configuration, or `package-lock.json` darwin optional dependencies while doing Windows work. This repository's runtime is Windows-only, but the platform-neutral/darwin entries are intentionally retained; `Test-ScanScan.ps1` checks that no tracked files are deleted and that darwin references remain.
 
 ## 5. Runtime architecture and invariants
 

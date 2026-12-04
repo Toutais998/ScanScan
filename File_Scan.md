@@ -1,6 +1,6 @@
 # File_Scan.md — ScanScan 文件清单与验证快照
 
-> 生成时间：2026-12-02 18:55（Asia/Shanghai）
+> 生成时间：2026-12-04 20:45（Asia/Shanghai）
 > 用途：给后续维护者/Agent 一份“仓库里有什么、怎么验证、哪些还没验证”的单页索引。
 
 ## 1. 项目定位
@@ -17,7 +17,10 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | Python worker 冒烟 | `sidecar\.venv\Scripts\python.exe sidecar\tools\test_workers.py` | ✅ text/table/formula 均 `ok:true` |
 | 全局热键端到端 | `scripts\e2e_smoke.ps1`（debug 与 release 各一次） | ✅ PASS（剪贴板图片 → OCR → 复制 → Toast；release 902 ms） |
 | 三模式 UI + 截图 | `scripts\e2e_modes.ps1` | ✅ 文本 91 字/5 行，表格 5×4、公式 GPU |
-| Release 构建 | `npm run tauri build`（vcvars64） | ✅ 生成 `src-tauri\target\release\scanscan.exe`（约 6.3 MB，已 strip） |
+| Release 构建 | `scripts\windows\Build-ScanScan.ps1` | ✅ 生成 `src-tauri\target\release\scanscan.exe`（6.29 MB，已 strip） |
+| Windows 本地集成 | `scripts\windows\Install-ScanScan.ps1` | ✅ 保留桌面快捷方式（哈希不变）；创建中文开始菜单快捷方式 |
+| Windows 本地化验证 | `scripts\windows\Test-ScanScan.ps1 -CheckSingleInstance` | ✅ 全部 PASS；单实例仅 1 个进程；无已跟踪文件被删除；darwin 引用 41 处保留 |
+| 单实例下 release E2E | `scripts\e2e_smoke.ps1 -Exe ...release...` | ✅ PASS（热键识别 + 自动复制 + Toast） |
 | 冷启动/显示 | 双击 release exe | ✅ 窗口正常，无控制台窗口，托盘/热键可用 |
 | TXT / XLSX 内容 | `cargo test --lib export` | ✅ TXT 分隔符正确；XLSX 为合法 ZIP 容器 |
 
@@ -112,6 +115,9 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 | `assets/samples/text_zh.png` | 1000×380 中文单据样图 |
 | `assets/samples/table_zh.png` | 850×460 4×5 中文表格样图 |
 | `assets/samples/formula.png` | 含积分/求和的公式样图 |
+| `scripts/windows/Build-ScanScan.ps1` | Windows 本地 release 构建（自动定位 MSVC，不碰快捷方式） |
+| `scripts/windows/Install-ScanScan.ps1` | Windows 本地集成：默认保留桌面快捷方式，创建中文开始菜单快捷方式 |
+| `scripts/windows/Test-ScanScan.ps1` | 本地化验证：快捷方式、WebView2、sidecar、模型、单实例、Mac/跨平台内容保留 |
 | `scripts/e2e_smoke.ps1` | 全局热键 + 剪贴板 + Toast 端到端测试 |
 | `scripts/e2e_modes.ps1` | 驱动真实窗口完成三模式并截图 |
 | `scripts/make_icons.py` | 生成 Tauri 图标 |
@@ -140,9 +146,9 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 
 按优先级：
 
-1. **打包分发**：`bundle.active=false`，sidecar/模型/TexTeller 未随 exe 打包；`bundle.resources` + portable Python 是 v1.1 的首要工作。
+1. **打包分发**：`bundle.active=false`，sidecar/模型/TexTeller 未随 exe 打包；NSIS 简体中文/应用元数据已预置但未启用；`bundle.resources` + portable Python 是 v1.1 的首要工作。
 2. **深度验收**：worker 卡死超时、并发换图/连按热键、设置持久化、125%/150% DPI、副屏 Toast、干净机器离线启动尚未自动化。
-3. **单实例**：未引入 `tauri-plugin-single-instance`；二次启动会出现两套托盘/worker。
+3. **开机自启/启动项**：未实现；单实例启动已引入（二次启动聚焦现有窗口）。
 4. **窗口位置/大小持久化**：未引入 `tauri-plugin-window-state`。
 5. **图片仓库淘汰**：8 张上限按 HashMap 任意淘汰（可能淘汰当前图）；建议 LRU/提高上限。
 6. **设置保存竞态**：逐键保存、响应 last-write-wins；建议 debounce + revision CAS。
@@ -156,17 +162,27 @@ Windows 11 本地离线桌面识别工具：**文本 → 剪贴板**、**公式 
 npm install
 pwsh -ExecutionPolicy Bypass -File .\sidecar\setup_sidecar.ps1
 
-# 构建（需要 MSVC 环境）
-$bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
-cmd /c "call `"$bat`" >nul 2>&1 && npm run tauri build"
+# Windows 本地构建 + 本地集成（自动定位 MSVC）
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Build-ScanScan.ps1
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Install-ScanScan.ps1
+pwsh -ExecutionPolicy Bypass -File .\scripts\windows\Test-ScanScan.ps1 -CheckSingleInstance
 
 # 测试
 & sidecar\.venv\Scripts\python.exe sidecar\tools\test_workers.py
+$bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
 cmd /c "call `"$bat`" >nul 2>&1 && cargo test --manifest-path src-tauri\Cargo.toml --lib"
 pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_smoke.ps1
 pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_modes.ps1
 ```
 
-## 9. 变更记录
+## 9. 平台与跨平台内容说明
+
+- 本仓库当前**只有 Windows 运行时代码**；未发现 macOS 源码目录或 `macOS` 分支（`git ls-remote` 仅 `master`）。
+- 本轮 Windows 本地化未删除任何已跟踪文件；`package-lock.json` 中的 `darwin`/跨平台可选依赖保持原样，`Test-ScanScan.ps1` 会检查（当前 41 处 darwin 引用）。
+- `bundle.targets` 仍为 `all`，未收窄为仅 Windows；Tauri 跨平台配置未被删除。
+- 桌面快捷方式 `C:\Users\Administrator\Desktop\scanscan.lnk` 保持原文件与 SHA-256 不变；本地化脚本仅在缺失时创建，`-RepairDesktopShortcut` 显式开启才重建。
+
+## 10. 变更记录
 
 - 2026-12-02：首版本地开发完成；Claude UI 规格 + 视觉复审、独立架构审查；完成 timeout/异步重启/请求身份/剪贴板序列号/热键单飞/CSP 等修复；release 构建与端到端验证。
+- 2026-12-04：Windows 本地化处理；加入单实例启动、中文应用/NSIS 元数据、`scripts/windows/` 构建/安装/验证脚本；保留桌面快捷方式并创建中文开始菜单快捷方式；Git 更新。
