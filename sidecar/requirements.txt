@@ -1,0 +1,4 @@
+# ScanScan OCR/table sidecar (Python 3.13)
+rapidocr==3.10.0
+rapid-table==3.0.2
+tqdm==4.70.1

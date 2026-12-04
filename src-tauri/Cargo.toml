@@ -1,0 +1,47 @@
+[package]
+name = "scanscan"
+version = "0.1.0"
+description = "ScanScan - offline desktop OCR workbench"
+authors = ["ScanScan"]
+edition = "2021"
+rust-version = "1.77"
+
+[lib]
+name = "scanscan_lib"
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[build-dependencies]
+tauri-build = { version = "2", features = [] }
+
+[dependencies]
+tauri = { version = "2", features = ["tray-icon"] }
+tauri-plugin-global-shortcut = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+arboard = "3.7"
+image = { version = "0.25", features = ["png", "jpeg", "webp", "bmp", "gif"] }
+base64 = "0.23"
+uuid = { version = "1", features = ["v4"] }
+rust_xlsxwriter = "0.105"
+rfd = "0.18"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+windows = { version = "0.62", features = [
+  "Foundation",
+  "Foundation_Collections",
+  "Globalization",
+  "Graphics_Imaging",
+  "Media_Ocr",
+  "Storage_Streams",
+  "Security_Cryptography",
+  "Win32_Foundation",
+  "Win32_System_Com",
+  "Win32_System_DataExchange",
+  "Win32_UI_WindowsAndMessaging",
+] }
+
+[profile.release]
+panic = "abort"
+codegen-units = 1
+lto = true
+opt-level = "s"
+strip = true
