@@ -1,7 +1,12 @@
 import json, os, subprocess, sys, time
 from pathlib import Path
 
-ROOT = Path(r"D:/Code/Project/Parttime_Project/ScanScan")
+ROOT = Path(__file__).resolve().parents[2]
+DEFAULT_TEXTELLER_PYTHON = (
+    r"D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe"
+    if os.name == "nt"
+    else str(ROOT.parent / "Python/TexTeller/.venv/bin/python3")
+)
 LOG = ROOT / ".temp"
 LOG.mkdir(exist_ok=True)
 
@@ -43,7 +48,7 @@ run_worker(
 
 run_worker(
     "formula_worker",
-    r"D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe",
+    os.environ.get("SCANSCAN_TEXTELLER_PYTHON") or DEFAULT_TEXTELLER_PYTHON,
     ROOT / "sidecar/formula_worker.py",
     [(1, {"op": "formula", "image": str(ROOT / "assets/samples/formula.png"), "beams": 4})],
 )

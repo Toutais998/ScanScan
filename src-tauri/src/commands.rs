@@ -417,7 +417,13 @@ pub fn warm_formula(app: AppHandle) {
 
 #[tauri::command]
 pub fn restart_workers(app: AppHandle) {
-    workers::restart_async(app, true);
+    let preload = app
+        .state::<AppState>()
+        .settings
+        .lock()
+        .map(|settings| settings.preload_formula)
+        .unwrap_or(false);
+    workers::restart_async(app, preload);
 }
 
 #[tauri::command]

@@ -35,10 +35,10 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 
 ### 2. 公式识别
 
-- 调用本机已部署的 **TexTeller**（ViT + TrOCR）与本地 `hf_texteller` 模型；
-- 图片 → LaTeX；Windows 支持 GPU（CUDA）优先、CPU 回退；
+- 调用本机已部署的 **TexTeller**（ViT + TrOCR）；Windows 复用本地 `hf_texteller`，macOS 默认使用 HuggingFace 缓存中的同一份权重；
+- 图片 → LaTeX；设备自动选择 CUDA → Apple Silicon **MPS** → CPU，可用 `SCANSCAN_TEXTELLER_DEVICE=cpu` 强制指定；
 - LaTeX 源码可编辑，右侧用 KaTeX 实时渲染预览，可一键复制；
-- 公式 worker 常驻进程，模型只加载一次，后续识别约 2 秒/张（RTX 3070）。
+- 公式 worker 常驻进程，模型只加载一次；Windows（RTX 3070）约 2 秒/张，macOS（MPS）约 5–7 秒/张。
 
 ### 3. 表格识别
 
@@ -82,7 +82,7 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
     │ ocr_worker.py          │         ┌──────────────────────────────┐
     │ sidecar/.venv（Py3.13）│         │ formula_worker.py            │
     │ RapidOCR + RapidTable  │         │ TexTeller .venv（Py3.13）    │
-    │ ONNX Runtime（CPU）     │         │ torch CUDA + RTX 3070        │
+    │ ONNX Runtime（CPU）     │         │ torch CUDA / Apple MPS       │
     └────────────────────────┘         └──────────────────────────────┘
 ```
 
@@ -99,7 +99,7 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 | 主窗口 / 托盘 / 全局热键 / 设置 | ✅ | ✅ |
 | 文本识别（RapidOCR） | ✅ | ✅ |
 | 表格识别（RapidTable） | ✅ | ✅ |
-| 公式识别（TexTeller） | ✅ CUDA 优先 | ⚠️ 需自行部署 TexTeller 环境 |
+| 公式识别（TexTeller） | ✅ CUDA 优先 | ✅ MPS 优先（需本机已部署 TexTeller） |
 | 本机系统 OCR 快路径 | ✅ Windows.Media.Ocr | ➖ 不适用，自动回退 RapidOCR |
 | 剪贴板图片 / 文本 | ✅ | ✅ |
 | 3 秒 Toast | ✅ `WS_EX_NOACTIVATE` 不抢焦点 | ✅ 置顶浮层（macOS 全屏 Space 下不显示） |
@@ -140,7 +140,7 @@ ScanScan/
 | **RapidOCR 3.10 / PP-OCRv6 small** | Python + ONNX Runtime，模型随 wheel | 1000×380 中文单据 ≈ **0.65–0.8 s**，识别全对 | **默认文本引擎**         |
 | Windows.Media.Ocr                  | Rust `windows` crate，系统语言包    | ≈ 0.10 s，但中文有错字、标点被改写           | 可选快路径（仅 Windows） |
 | RapidTable 3.0.2 / SLANet_plus     | Python + ONNX Runtime               | 4×5 表格 ≈ **0.45–0.65 s**，单元格全对       | 表格默认                 |
-| **TexTeller**                      | PyTorch CUDA，本地 1.1 GB 模型      | 首次加载 ≈ 7–10 s，单张公式 ≈ **2.0 s**      | 公式默认（复用已有部署） |
+| **TexTeller**                      | PyTorch CUDA / MPS，1.1 GB 模型     | 加载 ≈ 7–10 s；单张 ≈ **2.0 s**（RTX 3070）/ **5–7 s**（MPS） | 公式默认（复用已有部署） |
 | PaddleOCR                          | PaddlePaddle 运行时                 | 未集成；安装大、首启下载多                   | 不纳入 v1                |
 | Tesseract / EasyOCR / Surya        | 独立引擎                            | 中文复杂版面弱或体积过大                     | 不纳入 v1                |
 
@@ -171,7 +171,7 @@ ScanScan/
 | Node.js  | 24.x（构建前端）                                                  |
 | Rust     | 1.98+，`aarch64-apple-darwin`（`rustup target add` 通常已就绪）     |
 | Python   | 3.13（推荐 `uv python install 3.13`，系统自带 3.14/3.15 不可用）   |
-| TexTeller| 可选，公式功能需要；仅文本/表格可跳过                             |
+| TexTeller| 已部署在 `/Users/huzirui/Desktop/Code/Python/TexTeller`（Py3.14 venv + torch 2.14，MPS 可用） |
 
 ### 1. 安装前端依赖
 
@@ -198,10 +198,18 @@ uv pip install --python sidecar/.venv/bin/python3 -r sidecar/requirements.txt
 
 ### 3. 配置 TexTeller（公式功能，可选）
 
-默认会自动按相对路径寻找 `../Python/TexTeller`：Windows 兜底 `D:\Code\Project\Python\TexTeller`，macOS 兜底 `~/TexTeller`。如果目录不同，打开 ScanScan → 设置 → 路径，填写：
+默认按以下顺序自动探测 TexTeller 根目录，取第一个存在 `.venv` 的候选：
+
+1. `<仓库上级>/Python/TexTeller`（macOS 布局，本机命中 `/Users/huzirui/Desktop/Code/Python/TexTeller`）
+2. `<仓库上两级>/Python/TexTeller`（Windows 布局，即 `D:\Code\Project\Python\TexTeller`）
+3. `~/TexTeller`
+
+如果目录不同，打开 ScanScan → 设置 → 路径，填写：
 
 - `TexTeller Python`：`.../TexTeller/.venv/Scripts/python.exe`（macOS 为 `.../TexTeller/.venv/bin/python3`）
-- `TexTeller 模型目录`：`.../TexTeller/hf_texteller`
+- `TexTeller 模型目录`：**可留空**。留空时使用 HuggingFace 本地缓存中的默认模型（`OleehyO/TexTeller`，离线可用）；Windows 若存在 `hf_texteller` 目录则自动填入。
+
+> 设备策略：默认 `auto`（CUDA → MPS → CPU）。如需强制 CPU 排查问题，启动应用前设置 `SCANSCAN_TEXTELLER_DEVICE=cpu`。
 
 worker 会设置 `HF_HUB_OFFLINE=1` / `TRANSFORMERS_OFFLINE=1`，不会联网下载。
 
@@ -279,7 +287,9 @@ Toast 是独立的透明置顶窗口：文字内容 + 底部 3px 进度条。进
 - 主题：深色 / 浅色 / 跟随系统；
 - 文本引擎：RapidOCR（默认）/ 本机 OCR（仅 Windows）；
 - 表格分隔符：默认 `|`；
-- OCR Python、TexTeller Python、TexTeller 模型目录均可在设置中浏览并即时保存；路径变化会自动重启 worker。
+- OCR Python、TexTeller Python、TexTeller 模型目录均可在设置中浏览并即时保存；路径变化会自动重启 worker；
+- TexTeller 模型目录留空表示使用 HuggingFace 本地缓存的默认模型；
+- TexTeller 未配置时公式状态为「unavailable」，不会让标题栏误报「服务异常」，文本/表格不受影响。
 
 ## 实测性能
 
@@ -301,6 +311,7 @@ macOS（Apple Silicon，CPU / ONNX Runtime）实测：
 | RapidOCR 预热后 | **≈ 0.58 s**（1000×380 中文单据，5 行全部正确）   |
 | 表格识别        | **≈ 0.46 s**（4×5 合成表格，单元格全对）          |
 | worker 初始化   | ≈ 0.19 s（模型常驻，二次请求无加载开销）          |
+| 公式识别        | **≈ 5.3–6.7 s**（MPS，beams=4）；模型加载 ≈ 7.6–9.2 s，仅一次 |
 
 ## 已知限制
 
@@ -308,6 +319,7 @@ macOS（Apple Silicon，CPU / ONNX Runtime）实测：
 - **没有 PDF / 批量队列**：v1 聚焦单图三模式；
 - **未生成安装包**：Windows 侧 `bundle.active=false`，仅提供 exe；macOS 侧生成 `.app`（未公证）；PyInstaller/portable sidecar 打包是后续工作；
 - **TexTeller 与 sidecar 未打进可执行文件**：当前依赖本机 Python 环境；换机部署需按上文准备 sidecar 与 TexTeller；
+- **macOS 公式识别依赖本机 TexTeller 部署**：未部署时公式页会提示未配置，文本/表格不受影响；
 - **Windows 本机 OCR** 依赖系统 zh-CN 语言包；缺失时自动回退 RapidOCR；macOS 无此引擎；
 - **复杂表格**（严重合并单元格、手写表格）识别可能错位，UI 提供可编辑单元格兜底；
 - **macOS 全屏 Space**：Toast 不会浮在全屏应用之上（NSPanel 才能做到），普通桌面不受影响；
@@ -316,12 +328,12 @@ macOS（Apple Silicon，CPU / ONNX Runtime）实测：
 ## 故障排查
 
 1. **提示 worker 启动失败**：查看配置目录下 `logs/ocr-worker.log`；确认 `sidecar/.venv/Scripts/python.exe`（Windows）或 `sidecar/.venv/bin/python3`（macOS）存在，并在设置中重新选择路径。
-2. **公式一直加载/失败**：确认 TexTeller 的 Python 与 `hf_texteller` 路径；查看 `formula-worker.log`；在 TexTeller 目录运行 `debug_infer.py` 冒烟测试。macOS 未部署 TexTeller 时公式功能不可用，文本/表格不受影响。
+2. **公式一直加载/失败**：查看配置目录下 `logs/formula-worker.log`。先确认 TexTeller Python 路径存在（`.../.venv/bin/python3`），再确认模型：留空表示用 HuggingFace 缓存，自定义目录必须含 `config.json`。可用命令行单独冒烟：`printf '{"id":1,"op":"formula","image":"<图片>"}\n' | <TexTellerPython> -u sidecar/formula_worker.py`。
 3. **全局热键无反应**：检查是否被其他软件占用；设置 → 诊断中重启 Worker；确保托盘中的 ScanScan 仍在运行。
 4. **导出 Excel 打不开**：确认选择的是 `.xlsx` 后缀；文件由 `rust_xlsxwriter` 生成，Excel/WPS/LibreOffice 均可打开。
 5. **构建时报找不到 link.exe**：请在 MSVC x64 开发者终端运行，或先执行 `vcvars64.bat`（仅 Windows）。
 6. **macOS 提示应用已损坏 / 无法打开**：本地 ad-hoc 签名构建请执行 `xattr -dr com.apple.quarantine /Applications/ScanScan.app`；分发需 Developer ID 签名与公证。
-7. **macOS 公式 CUDA 不可用**：TexTeller 在 macOS 上应使用 CPU/MPS；该项目当前默认按 CUDA 配置，需在模型环境自行调整。
+7. **macOS 公式很慢或报 MPS 错误**：默认已自动选 MPS（比 CPU 快约 1.6×）。若遇 MPS 算子不支持，启动前设置 `SCANSCAN_TEXTELLER_DEVICE=cpu` 改用 CPU；`beams` 固定为 4（降到 1 会明显降低准确率）。
 
 ## 项目文档与协作
 

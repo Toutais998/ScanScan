@@ -95,7 +95,8 @@ export function ResultPane({
       return chars + " 字 · " + lines + " 行";
     }
     if (mode === "formula" && formulaResult) {
-      return (formulaResult.device === "cuda" ? "GPU" : "CPU") + " · TexTeller";
+      const device = formulaResult.device === "cuda" ? "GPU" : formulaResult.device === "mps" ? "MPS" : "CPU";
+      return device + " · TexTeller";
     }
     if (mode === "table" && tableResult) {
       return rows.length + " 行 × " + (rows[0]?.length ?? 0) + " 列";
@@ -117,7 +118,9 @@ export function ResultPane({
       );
     }
     if (mode === "formula" && formulaResult) {
-      return <Badge>{formulaResult.device === "cuda" ? "GPU · CUDA" : "CPU"}</Badge>;
+      return (
+        <Badge>{formulaResult.device === "cuda" ? "GPU · CUDA" : formulaResult.device === "mps" ? "MPS" : "CPU"}</Badge>
+      );
     }
     return null;
   })();

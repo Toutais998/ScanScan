@@ -20,7 +20,7 @@ Global hotkey `Alt+Shift+O`: read image from clipboard, OCR text, copy result, s
   - Default **RapidOCR 3.10 (PP-OCRv6 small, ONNXRuntime)** in the Python worker. Measured warm inference 0.6–3.1 s and clearly better Chinese character/punctuation accuracy than Windows OCR on the sample.
   - Optional **Windows.Media.Ocr** through the `windows` crate as the fast path (installed recognizers: `zh-CN`, `en-US`, `de-DE`). Measured 0.10 s on the same sample, but it misread characters and normalised punctuation aggressively; therefore it is opt-in, not the default. Either engine auto-falls back to the other on error/empty output.
 - Table: **RapidTable 3.0.2 (SLANet_plus, ONNX)** in the Python worker; recognition input is a cropped table image. Output HTML is normalized to a rectangular `Vec<Vec<String>>` in Python. The 7.4 MB ONNX model is vendored at `sidecar/models/slanet-plus.onnx` so first use works offline.
-- Formula: persistent Python worker launched with the existing TexTeller venv (`D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe`), local model `hf_texteller`, CUDA when available.
+- Formula: persistent Python worker launched with the existing TexTeller venv (Windows: `D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe` + local `hf_texteller`; macOS: auto-detected `../Python/TexTeller/.venv/bin/python3` + offline HuggingFace cache). Device priority CUDA -> MPS -> CPU, overridable with `SCANSCAN_TEXTELLER_DEVICE`.
 - Exports: TXT written by Rust; XLSX built with `rust_xlsxwriter` (header bold/fill, borders, auto width, freeze first row). Save dialog via `rfd`.
 
 ### Why not other options (v1)
@@ -76,7 +76,9 @@ Temporary paths are ASCII by construction.
 - `get_runtime_status() -> {ocrWorker, formulaWorker, nativeOcr, gpu, warnings}`.
 - Toast/window helpers: `notify`, `toast_hide`, `window_minimize`, `window_toggle_maximize`, `window_close`; toast window event `toast:show`.
 
-`Settings`: `{autoCopy:true, textEngine:"rapid"|"native", tableDelimiter:"|", theme:"dark"|"light"|"system", formulaPython: string, formulaModelDir: string, ocrPython: string, preloadFormula:true}`. Persisted as JSON in `%APPDATA%\com.scanscan.desktop\settings.json`.
+`Settings`: `{autoCopy:true, textEngine:"rapid"|"native", tableDelimiter:"|", theme:"dark"|"light"|"system", formulaPython: string, formulaModelDir: string, ocrPython: string, preloadFormula: bool}`. Persisted as JSON in `%APPDATA%\com.scanscan.desktop\settings.json` (macOS: `~/Library/Application Support/com.scanscan.desktop/settings.json`).
+
+`preloadFormula` defaults to `cfg!(windows) || <resolved TexTeller python>.is_file()`; an empty `formulaModelDir` means "use the TexTeller default repo from the offline HuggingFace cache".
 
 ## 6. Windows & interaction design requirements
 - Main window: frameless, 1180x780 (min 980x660), custom titlebar with drag region + min/max/close; resizable. (Window size/position persistence is a v1.1 item.)
@@ -126,3 +128,4 @@ Screen-region screenshot capture, PDF import, batch queue, cloud APIs, auto-upda
 - Node 24.20, npm registry reachable; Python 3.14 system, 3.13 available for sidecar; TexTeller venv Python 3.13.15 with torch 2.14.0+cu126.
 - Windows OCR packs installed: zh-cn, en-us, de-de.
 - TexTeller model dir `D:\Code\Project\Python\TexTeller\hf_texteller` (~1.1 GB); GPU smoke-tested previously.
+- macOS (2026-12-04): TexTeller at `/Users/huzirui/Desktop/Code/Python/TexTeller`, Python 3.14.10 + torch 2.14.0 (MPS), weights in `~/.cache/huggingface/hub/models--OleehyO--TexTeller` (1.1 GB). MPS inference 5.3-6.7 s/figure at beams=4 after a 7.6-10.4 s model load.

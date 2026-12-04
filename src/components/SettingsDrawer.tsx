@@ -4,6 +4,13 @@ import { IconClose, IconRefresh } from "../icons";
 import type { RuntimeStatus, Settings, Theme, TextEngine } from "../types";
 import { Segmented, StatusRow, Switch } from "./Ui";
 
+const IS_MAC = typeof navigator !== "undefined" && /Mac/i.test(navigator.userAgent);
+const PATH_PLACEHOLDER = {
+  ocrPython: IS_MAC ? "…/sidecar/.venv/bin/python3" : "D:\\...\\sidecar\\.venv\\Scripts\\python.exe",
+  formulaPython: IS_MAC ? "…/TexTeller/.venv/bin/python3" : "D:\\...\\TexTeller\\.venv\\Scripts\\python.exe",
+  formulaModelDir: IS_MAC ? "留空则使用 HuggingFace 本地缓存" : "D:\\...\\TexTeller\\hf_texteller",
+};
+
 export function SettingsDrawer({
   open,
   settings,
@@ -220,7 +227,7 @@ export function SettingsDrawer({
                 <PathField
                   label="OCR Python"
                   value={paths.ocrPython}
-                  placeholder="D:\\...\\sidecar\\.venv\\Scripts\\python.exe"
+                  placeholder={PATH_PLACEHOLDER.ocrPython}
                   onChange={(value) => setPaths((prev) => ({ ...prev, ocrPython: value }))}
                   onCommit={() => onPatch({ ocrPython: paths.ocrPython })}
                   onBrowse={() => void browse("file", "ocrPython")}
@@ -228,7 +235,7 @@ export function SettingsDrawer({
                 <PathField
                   label="TexTeller Python"
                   value={paths.formulaPython}
-                  placeholder="D:\\...\\TexTeller\\.venv\\Scripts\\python.exe"
+                  placeholder={PATH_PLACEHOLDER.formulaPython}
                   onChange={(value) => setPaths((prev) => ({ ...prev, formulaPython: value }))}
                   onCommit={() => onPatch({ formulaPython: paths.formulaPython })}
                   onBrowse={() => void browse("file", "formulaPython")}
@@ -236,13 +243,13 @@ export function SettingsDrawer({
                 <PathField
                   label="TexTeller 模型目录"
                   value={paths.formulaModelDir}
-                  placeholder="D:\\...\\TexTeller\\hf_texteller"
+                  placeholder={PATH_PLACEHOLDER.formulaModelDir}
                   onChange={(value) => setPaths((prev) => ({ ...prev, formulaModelDir: value }))}
                   onCommit={() => onPatch({ formulaModelDir: paths.formulaModelDir })}
                   onBrowse={() => void browse("folder", "formulaModelDir")}
                 />
                 <p className="meta settings-note">
-                  修改路径会自动重启对应 worker。RapidOCR 模型随 Python 包安装，TexTeller 使用本地 hf_texteller 目录。
+                  修改路径会自动重启对应 worker。RapidOCR 模型随 Python 包安装；TexTeller 模型目录留空时使用本机 HuggingFace 缓存的默认模型。
                 </p>
               </section>
 

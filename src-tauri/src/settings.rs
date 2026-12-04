@@ -58,32 +58,67 @@ fn tex_root_fallback() -> PathBuf {
         .unwrap_or_else(|| PathBuf::from("TexTeller"))
 }
 
+fn tex_root_candidates(root: &Path) -> Vec<PathBuf> {
+    let mut candidates = Vec::new();
+    if let Some(parent) = root.parent() {
+        candidates.push(parent.join("Python").join("TexTeller"));
+    }
+    candidates.extend(legacy_tex_roots(root));
+    candidates.push(tex_root_fallback());
+    candidates
+}
+
+fn tex_root_default(root: &Path) -> PathBuf {
+    let candidates = tex_root_candidates(root);
+    candidates
+        .iter()
+        .find(|candidate| candidate.join(".venv").is_dir())
+        .or_else(|| candidates.iter().find(|candidate| candidate.is_dir()))
+        .unwrap_or(&candidates[0])
+        .clone()
+}
+
+fn legacy_tex_roots(root: &Path) -> Vec<PathBuf> {
+    let mut roots = Vec::new();
+    if let Some(parent) = root.parent().and_then(Path::parent) {
+        roots.push(parent.join("Python").join("TexTeller"));
+    }
+    if let Some(home) = std::env::var_os("HOME") {
+        roots.push(PathBuf::from(home).join("TexTeller"));
+    }
+    roots
+}
+
+fn is_legacy_tex_path(value: &str, root: &Path) -> bool {
+    !value.trim().is_empty()
+        && legacy_tex_roots(root)
+            .iter()
+            .any(|legacy| Path::new(value).starts_with(legacy))
+}
+
 impl Settings {
     pub fn defaults(root: &Path) -> Self {
-        let tex_root = root
-            .parent()
-            .and_then(|p| p.parent())
-            .map(|p| p.join("Python").join("TexTeller"))
-            .filter(|p| p.exists())
-            .unwrap_or_else(tex_root_fallback);
+        let tex_root = tex_root_default(root);
+        let formula_python = python_in_venv(&tex_root.join(".venv"));
+        let bundled_model = tex_root.join("hf_texteller");
         Self {
             auto_copy: true,
             text_engine: default_text_engine(),
             table_delimiter: default_delimiter(),
             theme: default_theme(),
-            formula_python: python_in_venv(&tex_root.join(".venv"))
-                .to_string_lossy()
-                .to_string(),
-            formula_model_dir: tex_root
-                .join("hf_texteller")
-                .to_string_lossy()
-                .to_string(),
+            formula_python: formula_python.to_string_lossy().to_string(),
+            // Windows always keeps the historical bundled-model path; on other platforms an
+            // absent hf_texteller leaves this empty so the worker uses the offline HF cache.
+            formula_model_dir: if cfg!(windows) || bundled_model.is_dir() {
+                bundled_model.to_string_lossy().to_string()
+            } else {
+                String::new()
+            },
             ocr_python: python_in_venv(&root.join("sidecar").join(".venv"))
                 .to_string_lossy()
                 .to_string(),
-            // Windows ships a TexTeller deployment; macOS has none by default, so do not
-            // preload it there (a failed preload would surface as a false "service error").
-            preload_formula: cfg!(windows),
+            // On macOS, preload only when a TexTeller interpreter is present.
+            preload_formula: cfg!(windows) || formula_python.is_file(),
         }
     }
 
@@ -98,8 +133,22 @@ impl Settings {
         }
         if settings.formula_python.trim().is_empty() {
             settings.formula_python = fallback.formula_python.clone();
+        } else if !Path::new(&settings.formula_python).is_file()
+            && is_legacy_tex_path(&settings.formula_python, root)
+            && Path::new(&fallback.formula_python).is_file()
+        {
+            // Older releases derived the TexTeller root from a different relative layout.
+            settings.formula_python = fallback.formula_python.clone();
         }
+        // An explicitly empty model directory selects the offline Hugging Face cache on macOS.
         if settings.formula_model_dir.trim().is_empty() {
+            #[cfg(windows)]
+            {
+                settings.formula_model_dir = fallback.formula_model_dir.clone();
+            }
+        } else if !Path::new(&settings.formula_model_dir).is_dir()
+            && is_legacy_tex_path(&settings.formula_model_dir, root)
+        {
             settings.formula_model_dir = fallback.formula_model_dir.clone();
         }
         if settings.table_delimiter.is_empty() {

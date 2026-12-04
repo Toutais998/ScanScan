@@ -2,7 +2,9 @@
 """ScanScan formula sidecar (TexTeller).
 
 Runs with the TexTeller project venv. Loads the local model once, then answers
-JSONL formula requests on stdin/stdout.
+JSONL formula requests on stdin/stdout. An empty SCANSCAN_TEXTELLER_MODEL
+selects the offline HuggingFace cache. Automatic device selection prefers
+CUDA, then MPS on Apple Silicon, then CPU.
 """
 from __future__ import annotations
 
@@ -41,11 +43,44 @@ def clean_latex(value: str) -> str:
     return s
 
 
+def resolve_model_dir() -> str | None:
+    raw = os.environ.get("SCANSCAN_TEXTELLER_MODEL", "").strip()
+    if not raw:
+        return None
+    path = Path(raw).expanduser()
+    if path.is_dir():
+        return str(path)
+    emit({
+        "type": "fatal",
+        "error": f"TexTeller 模型目录不存在: {raw}。请在设置中留空以使用 HuggingFace 本地缓存，或选择包含 config.json 的模型目录。",
+    })
+    raise SystemExit(1)
+
+
+def resolve_device(torch):
+    requested = (os.environ.get("SCANSCAN_TEXTELLER_DEVICE", "auto") or "auto").strip().lower()
+    if requested not in ("auto", "cuda", "mps", "cpu"):
+        requested = "auto"
+    mps_ok = bool(getattr(torch.backends, "mps", None) and torch.backends.mps.is_available())
+    if requested == "auto":
+        requested = "cuda" if torch.cuda.is_available() else ("mps" if mps_ok else "cpu")
+    if requested == "cuda" and not torch.cuda.is_available():
+        requested = "cpu"
+    if requested == "mps" and not mps_ok:
+        requested = "cpu"
+    return torch.device(requested)
+
+
+def device_label(torch, device) -> str:
+    if device.type == "cuda":
+        return torch.cuda.get_device_name(0)
+    if device.type == "mps":
+        return "Apple Silicon (MPS)"
+    return "CPU"
+
+
 def main() -> None:
-    model_dir = os.environ.get("SCANSCAN_TEXTELLER_MODEL") or r"D:\Code\Project\Python\TexTeller\hf_texteller"
-    if not Path(model_dir).is_dir():
-        emit({"type": "fatal", "error": f"TexTeller model dir not found: {model_dir}"})
-        return
+    model_dir = resolve_model_dir()
 
     t0 = time.perf_counter()
     import torch
@@ -53,13 +88,12 @@ def main() -> None:
 
     model = load_model(model_dir)
     tokenizer = load_tokenizer(model_dir)
-    device = torch.device("cuda" if torch.cuda.is_available() else "cpu")
-    device_name = torch.cuda.get_device_name(0) if device.type == "cuda" else "CPU"
+    device = resolve_device(torch)
     emit(
         {
             "type": "ready",
             "device": device.type,
-            "deviceName": device_name,
+            "deviceName": device_label(torch, device),
             "initMs": int((time.perf_counter() - t0) * 1000),
         }
     )
@@ -102,11 +136,16 @@ def main() -> None:
                 }
             )
         except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+            if device.type == "mps":
+                error += "（可设 SCANSCAN_TEXTELLER_DEVICE=cpu 强制 CPU）"
+            if os.environ.get("SCANSCAN_DEBUG"):
+                error += "\n" + traceback.format_exc()
             emit(
                 {
                     "id": (req or {}).get("id"),
                     "ok": False,
-                    "error": f"{type(exc).__name__}: {exc}" + ("\n" + traceback.format_exc() if os.environ.get("SCANSCAN_DEBUG") else ""),
+                    "error": error,
                 }
             )
 

@@ -1,112 +1,84 @@
-# HANDOFF_SUMMARY · ScanScan macOS 跨平台迁移交接
+# HANDOFF_SUMMARY · ScanScan macOS TexTeller 集成交接
 
 > 生成时间：2026-12-04（Asia/Shanghai）
-> 执行方式：DeepSeek Harness（DSH）主控 + 4 路只读子代理 + agy 架构诊断 + 2 路 Codex 写入 + Codex 只读回归审计
-> 适用范围：本仓库 `/Users/huzirui/Desktop/Code/ScanScan`
+> 上一里程碑：`27aa694`（macOS 跨平台移植，文本/表格已通）
+> 本次目标：把本机 TexTeller 接入 macOS，打通公式识别，并保持 Windows 零回归
 
-## 1. 任务目标回顾
-
-1. 让原本只在 Windows 11 上构建的 Tauri 2 桌面应用，在 macOS（Apple Silicon）上原生构建并运行，且**不回归任何 Windows 行为**；
-2. 清理 `.gitignore` 与已被跟踪的构建产物；
-3. 产出可运行的 macOS `.app`，安装到 `/Applications`，并清理仓库内的临时构建残留；
-4. 统一文档目录结构，更新 `README.md` / `AGENTS.md`，并写入中文提交约定；
-5. 用简体中文提交 Git。
-
-## 2. 结论
+## 1. 结论
 
 | 目标 | 状态 | 证据 |
 | --- | --- | --- |
-| macOS 原生构建（Rust） | ✅ 完成 | `CARGO_TARGET_DIR=/tmp/scanscan-target cargo check` 0 error / 0 warning |
-| macOS 原生构建（前端） | ✅ 完成 | `npm run build` 通过（tsc + Vite 8） |
-| macOS `.app` 打包 | ✅ 完成 | `ScanScan.app` 7.01 MiB，arm64，ad-hoc 签名通过 |
-| 安装到 `/Applications` | ✅ 完成 | `/Applications/ScanScan.app`，`codesign --verify --deep --strict` 通过 |
-| 应用启动与 UI | ✅ 完成 | 进程存活、主窗口渲染正常（截图见下）；OCR worker 由 `.app` 成功拉起 |
-| macOS 文本识别链路 | ✅ 完成 | worker 冒烟：`text` 580 ms，5 行中文全对 |
-| macOS 表格识别链路 | ✅ 完成 | worker 冒烟：`table` 458 ms，4×5 单元格全对 |
-| Windows 行为保持 | ✅ 完成 | `tauri.conf.json` / `native_ocr.rs` 未改动；Win32 分支逐行保留（详见回归审计） |
-| `.gitignore` 与产物清理 | ✅ 完成 | 重写 `.gitignore`；`git rm -r --cached src-tauri/gen/schemas` |
-| 文档结构与白名单 | ✅ 完成 | 根目录仅 `README.md` / `AGENTS.md` / `File_Scan.md` 三份文档 |
-| 中文提交 | ✅ 完成 | 见 `git log -1` |
+| 本机 TexTeller 可用性验证 | ✅ | Python 3.14.10 venv + torch 2.14.0（MPS 可用）+ texteller 1.0.2；权重在 HF 缓存 |
+| 独立冒烟（CPU/MPS × beams） | ✅ | MPS beams=4：加载 7.8 s / 推理 6.7 s，LaTeX 全对；CPU 11.1 s |
+| 离线加载（无网络） | ✅ | `SCANSCAN_TEXTELLER_MODEL` 留空 → `load_model(None)` 走 HF 缓存，7.6 s |
+| worker 协议冒烟 | ✅ | `ready device=mps deviceName=Apple Silicon (MPS)` + 正确 LaTeX，5.58 s |
+| Rust 构建 | ✅ | `cargo check` 0 error / 0 warning |
+| 前端构建 | ✅ | `npm run build` 通过 |
+| `.app` 重建 + 签名 + 安装 | ✅ | `codesign --verify --deep --strict` 通过，已覆盖 `/Applications/ScanScan.app` |
+| 应用级端到端 | ✅ | UI 粘贴公式图 → 识别 → LaTeX 正确 + KaTeX 预览 + 底部 `MPS · TexTeller / 4952 ms` |
+| 缺 TexTeller 时不误报 | ✅ | 解释器缺失 → 公式状态 `unavailable`，标题栏保持「服务就绪」 |
+| Windows 零回归 | ✅ | `tauri.conf.json`、`native_ocr.rs`、`Cargo.toml`、全部 Win32 分支均未改动 |
+| 只读回归审计（T103） | ✅ | A1–A10 中 8 项 PASS；A3 发现的 Windows 缺省值差异已修复并重建；A4 为设计预期（preload 关闭 → `idle`，非 `error`） |
+| 中文提交 | ✅ | 见 `git log -1` |
 
-## 3. 关键技术改造
+## 2. 关键实现
 
-### 3.1 依赖与目标平台隔离
+### 2.1 Python worker（`sidecar/formula_worker.py`）
 
-- `windows = "0.62"` 从 `[dependencies]` 移入 `[target.'cfg(windows)'.dependencies]`，macOS 不再尝试编译 WinRT crate（这是原始报错 `windows-future E0425` 的根因）。
-- 未新增任何 macOS 专属 crate；`tauri.macos.conf.json` 只叠加打包字段。
+- 模型来源：`SCANSCAN_TEXTELLER_MODEL` **留空 = 使用 TexTeller 库默认仓库（`OleehyO/TexTeller`）的 HuggingFace 离线缓存**；非空且为目录 = 本地模型；否则发出中文 `fatal` 并退出（附修复提示）。
+- 设备选择：`SCANSCAN_TEXTELLER_DEVICE` ∈ {`auto`,`cuda`,`mps`,`cpu`}，默认 `auto` = CUDA → MPS → CPU；`ready` 与每个结果都回传实际设备。
+- 错误提示：MPS 下失败会附加「可设 `SCANSCAN_TEXTELLER_DEVICE=cpu` 强制 CPU」。
+- `beams` 保持 4（实测 beams=1 会把 `-\infty` 读错）。
 
-### 3.2 平台模块拆分
+### 2.2 Rust 侧
 
-| 模块 | Windows | macOS |
-| --- | --- | --- |
-| `native_ocr` | `native_ocr.rs`（WinRT，未改动） | `native_ocr_stub.rs`（同名 API，`Err` → RapidOCR 自动兜底） |
-| `toast` | `SystemParametersInfoW` + `WS_EX_NOACTIVATE` + 焦点恢复 | `Monitor::work_area()` + `set_focusable(false)` + `set_ignore_cursor_events(true)` |
-| `settings` | `Scripts/python.exe`，`D:\...\TexTeller` | `bin/python3`，`~/TexTeller` |
-| `workers` | `taskkill /T /F`，`C:\ProgramData\ScanScan\tmp` | `kill -9`，`/tmp/scanscan` |
+| 文件 | 改动 |
+| --- | --- |
+| `settings.rs` | 新增 `tex_root_candidates` / `tex_root_default` / `legacy_tex_roots` / `is_legacy_tex_path`；探测顺序 `<root>/../Python/TexTeller`（macOS）→ `<root>/../../Python/TexTeller`（Windows）→ `~/TexTeller` → 平台兜底；`formula_model_dir` 仅在存在 `hf_texteller` 时填写，否则留空；`preload_formula` = `cfg!(windows) \|\| 解释器存在`；旧版错误路径自动迁移 |
+| `workers.rs` | `ensure()` 在公式解释器缺失时置 `unavailable` 并返回中文错误（不再拉起进程、不再置 `error`）；透传 `SCANSCAN_TEXTELLER_DEVICE` |
+| `commands.rs` | `restart_workers` 改为读取用户保存的 `preload_formula`（原为硬编码 `true`） |
 
-### 3.3 一个被推翻的架构建议
+### 2.3 前端
 
-`agy` 与 Codex 初版方案建议用 `AppConfig.macOSPrivateApi=true` + Cargo `macos-private-api` feature 支持透明 Toast。实际核对 tauri 2.13.0 源码后发现：
+- `SettingsDrawer.tsx`：路径占位符按平台显示（macOS `…/bin/python3`、模型目录提示「留空则使用 HuggingFace 本地缓存」）。
+- `ResultPane.tsx`：设备标签三态映射 `GPU · CUDA` / `MPS` / `CPU`；底部元信息显示 `MPS · TexTeller`。
 
-1. 该 feature **自 Tauri 2.12.1 起已是 no-op**（私有 API 始终启用）；
-2. `tauri-build` 在**每次**构建时都会把 `tauri` 的 feature 与 `tauri.conf.json` 做 allowlist 比对，只在一端声明会导致另一端构建失败。
-
-因此最终**移除**该配置与 feature，两端构建均通过，Windows 无任何变化。
-
-### 3.4 macOS 上的状态语义修正
-
-macOS 默认没有 TexTeller 环境，原本 `preload_formula: true` 会让标题栏误报「服务异常」。已改为 `preload_formula: cfg!(windows)`，macOS 默认不预加载公式 worker；用户配置 TexTeller 后可在设置中开启。
-
-## 4. 验证证据
+## 3. 验证数据
 
 ```text
-# 1) Rust 编译（macOS arm64）
-$ CARGO_TARGET_DIR=/tmp/scanscan-target cargo check --manifest-path src-tauri/Cargo.toml
-    Finished `dev` profile [unoptimized + debuginfo] target(s) in 1.40s      # 0 error / 0 warning
+# 独立冒烟（TexTeller venv）
+MODEL_LOAD_SECONDS 7.78
+DEVICE mps  BEAMS 4 OK 6.73s LATEX \[\int_{- \infty}^{ \infty}e^{-x^{2}}dx= \sqrt{ \pi}, ...\]
 
-# 2) 前端构建
-$ npm run build
-    ✓ built in 304ms
+# 离线默认仓库（HF_HUB_OFFLINE=1）
+DEFAULT_REPO_LOAD_OK 7.59s NETWORK_NEEDED=false
+INFER mps 5.30s
 
-# 3) sidecar 冒烟（CPython 3.13.18 + onnxruntime 1.32.0）
-{"type": "ready", "text": true, "table": true, "warnings": [], "initMs": 191}
-{"id": 1, "ok": true, "text": "星野科技有限公司・采购验收单\n单据编号：XS-2026-1202-8841\n...", "ms": 580}
-{"id": 2, "ok": true, "rows": [["项目","数量","单价","小计"], ...], "ms": 458}
+# 新 worker（空模型目录 + 自动设备）
+{"type": "ready", "device": "mps", "deviceName": "Apple Silicon (MPS)", "initMs": 10400}
+{"id": 1, "ok": true, "latex": "\\int_{- \\infty}^{ \\infty}...", "device": "mps", "ms": 5576}
 
-# 4) 打包 + 签名 + 安装
-$ CARGO_TARGET_DIR=/tmp/scanscan-target npm run tauri build -- --config src-tauri/tauri.macos.conf.json
-    Finished 1 bundle at: /tmp/scanscan-target/release/bundle/macos/ScanScan.app (7.01 MiB)
-$ codesign --force --deep --sign - ScanScan.app && codesign --verify --deep --strict ScanScan.app
-    valid on disk / satisfies its Designated Requirement
-
-# 5) 运行
-$ open -a /Applications/ScanScan.app
-$ pgrep -fl 'Applications/ScanScan.app'
-    71375 /Applications/ScanScan.app/Contents/MacOS/scanscan
-$ pgrep -fl ocr_worker.py
-    71391 .../sidecar/.venv/bin/python3 -u .../sidecar/ocr_worker.py
+# 应用级（截图实测）
+识别结果 → LaTeX 正确；KaTeX 预览正确；底部 MPS · TexTeller / 4952 ms；标题栏 服务就绪
 ```
 
-> 说明：`.app` 内可执行文件位于 `Contents/MacOS/scanscan`，`CFBundleExecutable=scanscan`，`CFBundleIdentifier=com.scanscan.desktop`，架构 `arm64`。
-> 应用通过编译期 `CARGO_MANIFEST_DIR` 反查仓库根目录，从而找到 `sidecar/`；换机或移动仓库时可用 `SCANSCAN_HOME` 覆盖。
+## 4. 已知限制
 
-## 5. 已知限制（如实记录）
+1. **模型依赖 HuggingFace 缓存**：若清理 `~/.cache/huggingface`，公式识别会失败；重新联网下载或在设置中指向本地 `hf_texteller` 目录即可。
+2. **macOS 最长约 10 s 首次加载**：模型常驻，二次请求无加载开销；识别约 5–7 s/张。
+3. **MPS 无自动 CPU 回退**：`img2latex` 会原地移动模型，失败迁移可能留下混合设备状态，故不实现进程内回退；需手动设 `SCANSCAN_TEXTELLER_DEVICE=cpu` 并以新 worker 重试。
+4. **sidecar 与 TexTeller 仍未打包进 `.app`**：`.app` 依赖本机 checkout（编译期 `CARGO_MANIFEST_DIR`），移动仓库需设 `SCANSCAN_HOME`。
+5. **ad-hoc 签名**：本机可用，分发需 Developer ID + 公证。
+6. **Windows 未实机复编**：Windows 侧以「配置/源码未改动 + 只读审计」保证。
 
-1. **macOS 公式识别未打通**：本机未部署 TexTeller（torch + 1.1 GB 模型）。文本/表格完全可用，公式标签页会提示不可用；Windows 侧不受影响。
-2. **macOS Toast 无法浮在全屏 Space 之上**：需要 `NSPanel`（私有 API 或额外 crate），本次刻意不引入，普通桌面场景正常。
-3. **未做 Developer ID 签名与公证**：仅 ad-hoc 签名，本机可运行，分发需自行签名。
-4. **sidecar 未打包进 `.app`**：`.app` 依赖本机 Python 环境与仓库路径，`bundle.resources` + portable Python 仍是后续工作。
-5. **UI 截图复核受限**：最后一次复核时系统已进入锁屏（`CGSSessionScreenIsLocked=Yes`），截图为黑屏；启动前的截图已确认窗口正常渲染，进程与 worker 均存活。
-6. **未做 Windows 实机回归**：本机无 Windows 环境，Windows 侧通过「配置/源码逐行比对 + 只读审计」保证，未做 MSVC 实编。
-
-## 6. 回滚方式
+## 5. 回滚方式
 
 ```bash
 git revert <本次提交哈希>
-# 或仅回滚平台门控：
-git checkout 6e34fb9 -- src-tauri/Cargo.toml src-tauri/src/lib.rs src-tauri/src/toast.rs \
-  src-tauri/src/settings.rs src-tauri/src/workers.rs
-rm -f src-tauri/src/native_ocr_stub.rs src-tauri/tauri.macos.conf.json
+# 或仅回滚本轮：
+git checkout 27aa694 -- sidecar/formula_worker.py src-tauri/src/settings.rs \
+  src-tauri/src/workers.rs src-tauri/src/commands.rs \
+  src/components/SettingsDrawer.tsx src/components/ResultPane.tsx
 ```
 
-回滚后 Windows 构建路径完全恢复原状（`windows` crate 回到 `[dependencies]`）。
+回滚后 macOS 公式功能回到「未配置」状态，文本/表格不受影响。

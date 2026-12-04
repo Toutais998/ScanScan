@@ -31,7 +31,9 @@ Everything is offline at runtime. Do not add telemetry, cloud OCR, login, or net
 - macOS 27.2.1 arm64, Apple Silicon; Xcode Command Line Tools at `/Library/Developer/CommandLineTools`.
 - Rust 1.98.1 `aarch64-apple-darwin`; Node.js 26.13.1 / npm 11.20.0.
 - Sidecar venv: `uv venv --python 3.13 sidecar/.venv` (CPython 3.13.18) + `uv pip install -r sidecar/requirements.txt`; onnxruntime 1.32.0 arm64 verified.
-- No TexTeller deployment on macOS yet; formula mode degrades gracefully, text/table are fully verified.
+- TexTeller is deployed at `/Users/huzirui/Desktop/Code/Python/TexTeller` (1.6 GB): venv `.venv` = **Python 3.14.10**, torch 2.14.0 + torchvision 0.29.0 + transformers 4.47.0 + texteller 1.0.2. `torch.backends.mps.is_available()` = true.
+- There is **no** `hf_texteller/` directory on macOS; weights live only in `~/.cache/huggingface/hub/models--OleehyO--TexTeller` (1.1 GB). `load_model(None)` resolves the default repo `OleehyO/TexTeller` from that cache with `HF_HUB_OFFLINE=1`.
+- Verified macOS formula latency (sample `assets/samples/formula.png`, beams=4): model load ~7.6-10.4 s, MPS inference **5.3-6.7 s**; CPU is ~11 s. beams=1 misreads `-\infty`, so keep beams=4.
 
 ## 3. Repository layout
 
@@ -155,7 +157,10 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 
 - Settings file: `%APPDATA%\com.scanscan.desktop\settings.json` (Windows) / `~/Library/Application Support/com.scanscan.desktop/settings.json` (macOS); created on first settings change.
 - Logs: `<config dir>/logs/ocr-worker.log`, `formula-worker.log`.
-- Defaults are computed in `settings.rs`: `ocr_python` = `sidecar/.venv/Scripts/python.exe` (Windows) or `sidecar/.venv/bin/python3` (macOS); TexTeller defaults to `<root>/../../Python/TexTeller`, else `D:\Code\Project\Python\TexTeller` (Windows) or `~/TexTeller` (macOS).
+- Defaults are computed in `settings.rs`: `ocr_python` = `sidecar/.venv/Scripts/python.exe` (Windows) or `sidecar/.venv/bin/python3` (macOS).
+- TexTeller root discovery (`tex_root_candidates`) tries, in order: `<root>/../Python/TexTeller` (macOS layout), `<root>/../../Python/TexTeller` (Windows layout), `$HOME/TexTeller`, then the platform fallback (`D:\Code\Project\Python\TexTeller` on Windows). The first candidate containing a `.venv` wins.
+- `formula_model_dir` defaults to `<tex_root>/hf_texteller` only when that directory exists; otherwise it is empty, which means "use the TexTeller default repo from the offline HF cache". An explicitly empty value is preserved on non-Windows.
+- `preload_formula` defaults to `cfg!(windows) || <resolved formula python>.is_file()`; every preload path (`ensure`) additionally degrades to status `unavailable` (never `error`) when the interpreter is missing, so the titlebar never shows a false `服务异常`.
 - Changing OCR/TexTeller paths in Settings restarts workers. Theme/engine/delimiter changes apply immediately.
 - The app's identifier is `com.scanscan.desktop`; product name is `ScanScan`.
 
@@ -202,7 +207,8 @@ Expected results:
 2. **windows crate versions**: Tauri 2.13 depends on `windows` 0.62. Keep the direct `windows` dependency aligned with Tauri (`0.62` here) so `WebviewWindow::hwnd()` types match. The OCR blocking call on 0.62 is `.join()` (not `.get()`). The crate is Windows-target-only and must stay under `[target.'cfg(windows)'.dependencies]`.
 3. **Tauri feature allowlist**: `tauri-build` compares the `tauri` dependency features with `tauri.conf.json`. A platform-only feature in either place breaks the other platform. Keep config and features in sync; `macos-private-api` is obsolete (no-op since 2.12.1).
 4. **Toast focus**: on Windows a normal `show()` may activate the window; the code sets `WS_EX_NOACTIVATE` and restores the previous foreground HWND — test with a foreground app open. On macOS the toast cannot float above fullscreen Spaces without an `NSPanel`; document rather than add private-API crates.
-5. **Long worker startup**: TexTeller model load takes 7–10 s. UI must stay interactive; do not add synchronous waits on the UI thread. Recognition commands already use `spawn_blocking`.
+5. **Long worker startup**: TexTeller model load takes 7-10 s. UI must stay interactive; do not add synchronous waits on the UI thread. Recognition commands already use `spawn_blocking`.
+   - **macOS device**: the formula worker selects CUDA -> MPS -> CPU (`SCANSCAN_TEXTELLER_DEVICE` overrides). MPS is ~1.6x faster than CPU here. Do NOT implement an in-process MPS->CPU retry: `img2latex` moves the shared model in place, so a failed transfer can leave mixed device placement; use a fresh worker instead. `beams` must stay 4 - beams=1 visibly misreads `-\infty`.
 6. **Windows OCR quality**: it is fast but can misread Chinese characters and normalise punctuation. Keep RapidOCR as the default; do not switch defaults based only on latency.
 7. **Clipboard image**: arboard returns RGBA; the app converts to PNG and uses Windows OCR BGRA compositing on white. Do not assume the clipboard has an image; return the friendly error.
 8. **CJK paths**: never pass a CJK path to Python/OpenCV. Always use the ASCII temp-file helper.
@@ -250,6 +256,7 @@ This project follows the global multi-agent protocol:
 - [ ] `cargo check --manifest-path src-tauri/Cargo.toml` passes inside vcvars (Windows) **and** on macOS.
 - [ ] `cargo test --lib native_ocr` passes (Windows).
 - [ ] `test_workers.py` returns ok for text/table/formula (Windows); macOS worker smoke returns text + table.
+- [ ] macOS formula worker reaches `ready` with `device=mps` and returns correct LaTeX for `assets/samples/formula.png` in <= 15 s.
 - [ ] `e2e_smoke.ps1` ends with `E2E RESULT: PASS` (hotkey + clipboard + toast).
 - [ ] UI screenshots in `screenshots/` reviewed for regressions.
 - [ ] macOS `.app` built, ad-hoc signed, installed in `/Applications`, and launches.

@@ -241,17 +241,28 @@ fn start_worker_from(
             &log,
             120,
         ),
-        Kind::Formula => Worker::start(
-            Path::new(&settings.formula_python),
-            &settings.formula_script(root),
-            &[
+        Kind::Formula => {
+            let mut env = vec![
                 ("HF_HUB_OFFLINE", "1".to_string()),
                 ("TRANSFORMERS_OFFLINE", "1".to_string()),
-                ("SCANSCAN_TEXTELLER_MODEL", settings.formula_model_dir.clone()),
-            ],
-            &log,
-            300,
-        ),
+                (
+                    "SCANSCAN_TEXTELLER_MODEL",
+                    settings.formula_model_dir.clone(),
+                ),
+            ];
+            if let Ok(device) = std::env::var("SCANSCAN_TEXTELLER_DEVICE") {
+                if !device.is_empty() {
+                    env.push(("SCANSCAN_TEXTELLER_DEVICE", device));
+                }
+            }
+            Worker::start(
+                Path::new(&settings.formula_python),
+                &settings.formula_script(root),
+                &env,
+                &log,
+                300,
+            )
+        }
     }
 }
 
@@ -314,6 +325,14 @@ pub fn ensure(app: &AppHandle, kind: Kind) -> Result<(), String> {
         .lock()
         .map_err(|_| "配置锁失败".to_string())?
         .clone();
+    if matches!(kind, Kind::Formula) && !Path::new(&settings.formula_python).is_file() {
+        set_status(
+            app,
+            kind,
+            WorkerStatus::new("unavailable", "未配置 TexTeller（设置 → 路径）"),
+        );
+        return Err("TexTeller 未配置：请在设置 → 路径中选择 TexTeller Python 解释器".to_string());
+    }
     let log_dir = state.log_dir.clone();
 
     let mut guard = mutex_for(&state, kind)

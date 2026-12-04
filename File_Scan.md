@@ -3,7 +3,7 @@
 > 生成时间：2026-12-02 18:55（Asia/Shanghai）
 > 用途：给后续维护者/Agent 一份“仓库里有什么、怎么验证、哪些还没验证”的单页索引。
 >
-> 最近更新：2026-12-04（macOS 跨平台移植 + 仓库清理）。
+> 最近更新：2026-12-04（macOS TexTeller 公式识别集成 + `.app` 重建）。
 
 ## 1. 项目定位
 
@@ -26,6 +26,9 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | **macOS** 后端编译 | `CARGO_TARGET_DIR=/tmp/scanscan-target cargo check --manifest-path src-tauri/Cargo.toml` | ✅ 0 error / 0 warning |
 | **macOS** OCR worker 冒烟 | `sidecar/.venv/bin/python3 sidecar/ocr_worker.py`（Py3.13.18 + onnxruntime 1.32.0） | ✅ text 580 ms（5 行全对）、table 458 ms（4×5 全对） |
 | **macOS** `.app` 打包 | `tauri build --config src-tauri/tauri.macos.conf.json` | ✅ 生成、ad-hoc 签名并安装到 `/Applications/ScanScan.app` |
+| **macOS** 公式 worker 冒烟 | `formula_worker.py`（TexTeller Py3.14 + torch 2.14） | ✅ `ready` device=mps（init 10.4 s）、LaTeX 正确（5.6 s） |
+| **macOS** 公式离线默认模型 | `SCANSCAN_TEXTELLER_MODEL` 置空 | ✅ `load_model(None)` 从 HF 缓存加载，全程离线 |
+| **macOS** 缺 TexTeller 降级 | 解释器缺失 | ✅ 公式状态 `unavailable`，标题栏不误报「服务异常」 |
 
 **已验证的环境**：Ryzen 7 5800X / RTX 3070 8 GB / Windows 11 / WebView2 158 / Rust 1.98 MSVC / Node 24 / Python 3.13 sidecar / TexTeller Py3.13 + torch cu126。
 
@@ -46,7 +49,10 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | 跨平台交接文档 | `docs/handoff/HANDOFF_SUMMARY.md`、`CHANGED_FILES.md`、`Next_Step.md` |
 | OCR/表格模型 | `sidecar\models\slanet-plus.onnx`（RapidOCR 模型随 `rapidocr` wheel） |
 | TexTeller Python | `D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe`（默认，可在设置中修改） |
-| TexTeller 模型 | `D:\Code\Project\Python\TexTeller\hf_texteller`（默认） |
+| TexTeller 模型 | `D:\Code\Project\Python\TexTeller\hf_texteller`（Windows 默认） |
+| TexTeller Python（macOS） | `/Users/huzirui/Desktop/Code/Python/TexTeller/.venv/bin/python3`（自动探测） |
+| TexTeller 模型（macOS） | 留空 → `~/.cache/huggingface/hub/models--OleehyO--TexTeller` |
+| 公式 worker 日志 | 配置目录下 `logs/formula-worker.log` |
 | 截图/证据 | `screenshots\ui-text-result.png`、`ui-formula-result.png`、`ui-table-result.png`、`ui-settings.png`、`ui-toast.png`、`ui-main-dark.png`、`clipboard-result.txt` |
 
 ## 4. 仓库文件清单
@@ -112,7 +118,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | 文件 | 行数 | 作用 |
 | --- | --- | --- |
 | `ocr_worker.py` | 241 | RapidOCR + RapidTable JSONL worker；HTML 表格归一化、行排序、stderr 日志重定向 |
-| `formula_worker.py` | 119 | TexTeller 常驻 worker；CUDA、离线环境变量、LaTeX 清洗 |
+| `formula_worker.py` | 158 | TexTeller 常驻 worker；CUDA/MPS/CPU 设备选择、离线环境变量、模型目录解析、LaTeX 清洗 |
 | `requirements.txt` | — | `rapidocr==3.10.0`、`rapid-table==3.0.2`、`tqdm==4.70.1` |
 | `setup_sidecar.ps1` | 45 | 创建 `sidecar\.venv`（Py3.13）、装依赖、预置表格模型、预热 |
 | `models/slanet-plus.onnx` | 7.4 MB | RapidTable 表格结构模型（离线必需） |
@@ -152,7 +158,13 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | T005 | DSH 4× 只读子代理 | ✅ VERIFIED — 技术栈/OS 耦合、Git 产物、文档结构、macOS 打包四路并行探查 |
 | T006 | agy（Google AI Pro，1-shot 只读） | ✅ VERIFIED — macOS 移植风险与打包策略诊断（110 s 返回完整结论） |
 | T007 | Codex / gpt-6.2-sol（×2 并行写入） | ✅ VERIFIED — Cargo/lib 平台门控、toast/settings/workers 可移植化 |
-| T008 | Codex / gpt-6.2-sol（只读回归审计） | PENDING — Windows 回归 + 根目录白名单 + `/Applications` 产物审计 |
+| T008 | Codex / gpt-6.2-sol（只读回归审计） | ✅ VERIFIED — Windows 回归 + 根目录白名单 + `/Applications` 产物审计 |
+| T101 | agy（1-shot 只读） | ⛔ BLOCKED — 超过 90 s 熔断，改用 Codex 只读会诊 |
+| T101R | Codex / gpt-6.2-sol（只读设计评审） | ✅ VERIFIED — 模型目录语义、MPS 回退、preload 策略、设备显式化 |
+| T102A | Codex / gpt-6.2-sol（写入） | ✅ VERIFIED — `formula_worker.py` 支持 MPS/离线缓存/设备覆盖 |
+| T102B | Codex / gpt-6.2-sol（写入） | ✅ VERIFIED — `settings.rs` 跨平台探测、`workers.rs` 可用性降级、`commands.rs` preload |
+| T102C | Codex / gpt-6.2-sol（写入） | ✅ VERIFIED — 平台化占位符 + 结果显示 MPS |
+| T103 | Codex / gpt-6.2-sol（只读审计） | PENDING — 回归审计 |
 
 ## 7. 已知问题 / 后续 TODO
 
@@ -199,5 +211,6 @@ codesign --force --deep --sign - /tmp/scanscan-target/release/bundle/macos/ScanS
 
 ## 9. 变更记录
 
+- 2026-12-04（二）：macOS 公式识别打通。`formula_worker.py` 支持 CUDA→MPS→CPU 自动设备选择、空模型目录走 HuggingFace 离线缓存、模型目录错误给出中文修复提示；`settings.rs` 新增 TexTeller 跨平台探测（仓库上级 `Python/TexTeller`、上两级、`~/TexTeller`）与旧路径迁移，`formula_model_dir` 缺省为空；`workers.rs` 在解释器缺失时降级为 `unavailable` 而非 `error`；`commands.rs` 的 `restart_workers` 改为遵循用户 preload 设置；前端占位符平台化、公式结果标注 MPS。
 - 2026-12-04：macOS 跨平台移植。`windows` crate 改为 Windows 目标专属依赖；新增 `native_ocr_stub.rs`；`toast`/`settings`/`workers` 平台分支化；新增 `tauri.macos.conf.json` 与 `icon.icns`；macOS sidecar 用 CPython 3.13.18 重建并冒烟通过；`.app` 打包、ad-hoc 签名并安装到 `/Applications`；`.gitignore` 全面重写并取消跟踪 `src-tauri/gen/schemas/`；README/AGENTS 增补 macOS 章节与中文提交约定。
 - 2026-12-02：首版本地开发完成；Claude UI 规格 + 视觉复审、独立架构审查；完成 timeout/异步重启/请求身份/剪贴板序列号/热键单飞/CSP 等修复；release 构建与端到端验证。
