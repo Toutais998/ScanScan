@@ -21,6 +21,8 @@ pub struct Settings {
     pub ocr_python: String,
     #[serde(default = "default_true")]
     pub preload_formula: bool,
+    #[serde(default = "default_formula_beams")]
+    pub formula_beams: u32,
 }
 
 fn default_true() -> bool {
@@ -34,6 +36,9 @@ fn default_delimiter() -> String {
 }
 fn default_theme() -> String {
     "dark".to_string()
+}
+fn default_formula_beams() -> u32 {
+    4
 }
 
 #[cfg(windows)]
@@ -165,6 +170,7 @@ impl Settings {
             ocr_python: ocr_python_default(root).to_string_lossy().to_string(),
             // On macOS, preload only when a TexTeller interpreter is present.
             preload_formula: cfg!(windows) || formula_python.is_file(),
+            formula_beams: default_formula_beams(),
         }
     }
 
@@ -206,6 +212,9 @@ impl Settings {
         if !matches!(settings.theme.as_str(), "dark" | "light" | "system") {
             settings.theme = "dark".to_string();
         }
+        if !(1..=6).contains(&settings.formula_beams) {
+            settings.formula_beams = default_formula_beams();
+        }
         settings
     }
 
@@ -226,5 +235,47 @@ impl Settings {
 
     pub fn formula_script(&self, root: &Path) -> PathBuf {
         root.join("sidecar").join("formula_worker.py")
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn load_test_settings(json: Option<&str>) -> Settings {
+        let root = std::env::temp_dir().join("scanscan-test");
+        fs::create_dir_all(&root).unwrap();
+        let path = root.join(format!("settings-{}.json", uuid::Uuid::new_v4()));
+        if let Some(json) = json {
+            fs::write(&path, json).unwrap();
+        }
+        let settings = Settings::load(&path, &root);
+        if json.is_some() {
+            fs::remove_file(&path).unwrap();
+        }
+        settings
+    }
+
+    #[test]
+    fn missing_settings_file_uses_default_formula_beams() {
+        assert_eq!(load_test_settings(None).formula_beams, 4);
+    }
+
+    #[test]
+    fn legacy_settings_use_default_formula_beams() {
+        let settings = load_test_settings(Some(r#"{"autoCopy":false,"theme":"light"}"#));
+        assert_eq!(settings.formula_beams, 4);
+        assert_eq!(settings.theme, "light");
+        assert!(!settings.auto_copy);
+    }
+
+    #[test]
+    fn out_of_range_formula_beams_use_default() {
+        assert_eq!(load_test_settings(Some(r#"{"formulaBeams":9}"#)).formula_beams, 4);
+    }
+
+    #[test]
+    fn valid_formula_beams_are_loaded() {
+        assert_eq!(load_test_settings(Some(r#"{"formulaBeams":2}"#)).formula_beams, 2);
     }
 }

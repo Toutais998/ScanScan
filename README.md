@@ -38,7 +38,8 @@ ScanScan 是一个完全本地运行的桌面识别工具。截图、粘贴或�
 - 调用本机已部署的 **TexTeller**（ViT + TrOCR）；Windows 复用本地 `hf_texteller`，macOS 默认使用 HuggingFace 缓存中的同一份权重；
 - 图片 → LaTeX；设备自动选择 CUDA → Apple Silicon **MPS** → CPU，可用 `SCANSCAN_TEXTELLER_DEVICE=cpu` 强制指定；
 - LaTeX 源码可编辑，右侧用 KaTeX 实时渲染预览，可一键复制；
-- 公式 worker 常驻进程，模型只加载一次；Windows（RTX 3070）约 2 秒/张，macOS（MPS）约 5–7 秒/张。
+- 公式 worker 常驻进程，模型只加载一次；Windows（RTX 3070）约 2 秒/张，macOS（MPS）约 5–7 秒/张；
+- 公式精度（`beams`）在设置中可调 **1–6，默认 4**：默认值优先保证准确率；实测 `beams=1` 会把 `-\infty` 误读为 `\cdots`，因此不建议调低。
 
 ### 3. 表格识别
 
@@ -323,9 +324,53 @@ Toast 是独立的透明置顶窗口：文字内容 + 底部 3px 进度条。进
 - 主题：深色 / 浅色 / 跟随系统；
 - 文本引擎：RapidOCR（默认）/ 本机 OCR（仅 Windows）；
 - 表格分隔符：默认 `|`；
+- 公式精度（`beams`）：`1`–`6`，默认 `4`；数值越大解码搜索越充分（通常更慢、更稳），修改后对后续请求立即生效，不重启公式模型；
 - OCR Python、TexTeller Python、TexTeller 模型目录均可在设置中浏览并即时保存；路径变化会自动重启 worker；
 - TexTeller 模型目录留空表示使用 HuggingFace 本地缓存的默认模型；
 - TexTeller 未配置时公式状态为「unavailable」，不会让标题栏误报「服务异常」，文本/表格不受影响。
+
+## 无界面 MCP 服务器（可选）
+
+除 GUI 之外，仓库还提供 `sidecar/tools/headless_mcp.py`：一个**不依赖 Tauri/窗口**的 stdio JSON-RPC（MCP）服务器。Claude Desktop、Codex、Cursor 等支持 MCP 的客户端可据此直接调用本机公式/文本/表格/PDF 能力，复用同一套 `ocr_worker.py` / `formula_worker.py`（模型常驻，全程离线，不上传图片）。
+
+启动方式（由 MCP 客户端自动拉起，无需手动运行）：
+
+```powershell
+# Windows
+sidecar\.venv\Scripts\python.exe sidecar\tools\headless_mcp.py
+```
+
+```bash
+# macOS
+sidecar/.venv/bin/python3 sidecar/tools/headless_mcp.py
+```
+
+MCP 客户端配置示例（`claude_desktop_config.json` 或项目内 `.mcp.json`）：
+
+```json
+{
+  "mcpServers": {
+    "scanscan": {
+      "command": "D:\\Code\\Project\\Parttime_Project\\ScanScan\\sidecar\\.venv\\Scripts\\python.exe",
+      "args": ["D:\\Code\\Project\\Parttime_Project\\ScanScan\\sidecar\\tools\\headless_mcp.py"]
+    }
+  }
+}
+```
+
+macOS 把 `command` 换成 `.../sidecar/.venv/bin/python3`。Windows 路径在 JSON 中必须写成双反斜杠。
+
+| 工具 | 作用 | 关键参数 |
+| --- | --- | --- |
+| `ocr_formula` | 公式图片 → LaTeX | `image`（绝对路径或 base64/data URL）、`beams`（1–6，缺省用 MCP 会话默认值）、`retry_beams`（结果为空/无效时的一次回退） |
+| `ocr_text_table` | 文本 + 表格识别 | `image` |
+| `render_pdf_pages` | PDF 页 → PNG 文件 | `pdf_path`、`dpi`（默认 200）、`pages`（如 `"1-3,5"`，单次最多 50 页） |
+| `set_formula_beams` | 修改 **MCP 会话**默认 `beams` | `beams`（1–6） |
+| `get_config` | 查看会话配置与 worker 状态 | — |
+
+- **双轨 `beams`**：GUI 默认值固定为 `4`（`settings.json` 中的 `formulaBeams`，可在设置界面调整）；MCP 侧可通过 `set_formula_beams` 或单次调用的 `beams` 参数覆盖，**不会修改用户的 GUI 设置**。
+- 公式工具首次调用需加载 TexTeller 模型（约 7–10 s，之后常驻）；`SCANSCAN_MCP_LOG` 指定 worker 日志文件，`SCANSCAN_MCP_DEBUG=1` 输出调度细节。
+- 冒烟测试：`sidecar\.venv\Scripts\python.exe sidecar\tools\test_headless_mcp.py`，末行应为 `SMOKE RESULT: PASS`。
 
 ## 实测性能
 
@@ -372,7 +417,7 @@ macOS（Apple Silicon，CPU / ONNX Runtime）实测：
 5. **构建时报找不到 link.exe**：请在 MSVC x64 开发者终端运行，或先执行 `vcvars64.bat`（仅 Windows）。
 6. **macOS 提示应用已损坏 / 无法打开**：本地 ad-hoc 签名构建请执行 `xattr -dr com.apple.quarantine /Applications/ScanScan.app`；分发需 Developer ID 签名与公证。
 7. **macOS 移动/重命名仓库后无法识别**：`.app` 已自带 sidecar 脚本与模型，正常无需仓库；若仍失败，多为解释器/TexTeller 路径失效——按上面第 1、2 条检查 `~/.scanscan/sidecar-venv` 与 TexTeller 位置，或用 `SCANSCAN_HOME` 指向含 `sidecar/ocr_worker.py` 的目录。
-8. **macOS 公式很慢或报 MPS 错误**：默认已自动选 MPS（比 CPU 快约 1.6×）。若遇 MPS 算子不支持，启动前设置 `SCANSCAN_TEXTELLER_DEVICE=cpu` 改用 CPU；`beams` 固定为 4（降到 1 会明显降低准确率）。
+8. **macOS 公式很慢或报 MPS 错误**：默认已自动选 MPS（比 CPU 快约 1.6×）。若遇 MPS 算子不支持，启动前设置 `SCANSCAN_TEXTELLER_DEVICE=cpu` 改用 CPU；`beams` 默认 4，可在「设置 → 通用 → 公式精度」中调整（1 最快但准确率下降，macOS 建议保持 4）。
 
 ## 项目文档与协作
 

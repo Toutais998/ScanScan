@@ -1017,6 +1017,11 @@ button, .mode-tab, .titlebar, .rail-item, .settings-section h3 { -webkit-user-se
   flex: 0 0 auto;
 }
 
+.beams-settings .segment {
+  padding: 0 9px;
+  min-width: 26px;
+}
+
 .switch {
   flex: 0 0 36px;
   width: 36px;

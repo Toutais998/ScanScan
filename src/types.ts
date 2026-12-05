@@ -14,6 +14,7 @@ export interface Settings {
   formulaModelDir: string;
   ocrPython: string;
   preloadFormula: boolean;
+  formulaBeams: number;
 }
 
 export interface ImagePayload {

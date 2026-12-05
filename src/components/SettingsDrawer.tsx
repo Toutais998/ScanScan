@@ -165,6 +165,20 @@ export function SettingsDrawer({
                     onChange={(value) => onPatch({ preloadFormula: value })}
                   />
                 </div>
+                <div className="settings-row">
+                  <div className="settings-label">
+                    <span>公式精度</span>
+                    <span className="meta">默认 4 兼顾准确率；数值越大越慢。</span>
+                  </div>
+                  <div className="beams-settings">
+                    <Segmented<number>
+                      ariaLabel="公式识别束数"
+                      options={[1, 2, 3, 4, 5, 6].map((n) => ({ value: n, label: String(n) }))}
+                      value={settings.formulaBeams}
+                      onChange={(value) => onPatch({ formulaBeams: value })}
+                    />
+                  </div>
+                </div>
               </section>
 
               

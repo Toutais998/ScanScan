@@ -44,6 +44,8 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | **Windows** 公式 worker | `test_workers.py`（自动补 `SCANSCAN_TEXTELLER_MODEL`） | ✅ CUDA ready 7.1 s，LaTeX 1.9 s |
 | **Windows** 热键 E2E | `scripts/e2e_smoke.ps1 -Exe ...release...` | ✅ PASS（剪贴板图片 → OCR → 自动复制 → Toast） |
 | **Windows** 原生 OCR | `cargo test --lib native_ocr` | ✅ PASS |
+| **Windows** 设置默认值 | `cargo test --lib settings` | ✅ 旧 `settings.json` 缺 `formulaBeams` → 4；越界 → 4 |
+| **Windows** 无界面 MCP | `sidecar/tools/test_headless_mcp.py` | ✅ `SMOKE RESULT: PASS`（协议/5 工具/beams 双轨/PDF/错误码） |
 
 **已验证的环境**：Windows 11（Ryzen 7 5800X / RTX 3070 8 GB / WebView2 158 / Rust 1.98 MSVC / Node 24 / Python 3.13 sidecar / TexTeller Py3.13 + torch cu126）；macOS 27.2.1 arm64（Apple Silicon / Py3.13 sidecar / TexTeller MPS，详见 macOS 行）。
 
@@ -62,6 +64,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | 应用内 sidecar 资源（macOS） | `/Applications/ScanScan.app/Contents/Resources/sidecar/`（脚本 + ONNX 模型） |
 | macOS 应用包 | `/Applications/ScanScan.app`（ad-hoc 签名，未公证） |
 | macOS 构建产物（仓库外） | `/tmp/scanscan-target/release/bundle/macos/ScanScan.app` |
+| 无界面 MCP 入口 | `sidecar/tools/headless_mcp.py`（stdio JSON-RPC，由 MCP 客户端用 sidecar venv 拉起） |
 | 跨平台交接文档 | `docs/handoff/HANDOFF_SUMMARY.md`、`CHANGED_FILES.md`、`Next_Step.md` |
 | OCR/表格模型 | `sidecar\models\slanet-plus.onnx`（RapidOCR 模型随 `rapidocr` wheel） |
 | TexTeller Python | `D:\Code\Project\Python\TexTeller\.venv\Scripts\python.exe`（默认，可在设置中修改） |
@@ -95,7 +98,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | `main.tsx` | 16 | 主窗口 React 挂载 + 全局样式/KaTeX CSS |
 | `App.tsx` | 326 | 主状态机、快捷键、拖放、识别请求身份校验、设置同步 |
 | `api.ts` | 51 | Tauri invoke 封装 |
-| `types.ts` | 69 | Settings/Image/Result/Runtime/Toast 类型 |
+| `types.ts` | 73 | Settings/Image/Result/Runtime/Toast 类型（含 `formulaBeams`） |
 | `theme.ts` | 27 | 深色/浅色/系统主题解析与应用 |
 | `toast.tsx` | 101 | 独立 Toast 窗口：3 s 进度条、事件监听、自动隐藏 |
 | `icons.tsx` | 163 | 自绘 1.5px 线性 SVG 图标集 |
@@ -105,7 +108,7 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | `components/ResultPane.tsx` | 396 | 文本/公式/表格结果、复制、编辑、导出、错误/骨架状态；主按钮文案可由 props 覆盖（PDF 批次） |
 | `components/PdfWorkspace.tsx` | 97 | PDF 缩略图网格：页码、批次高亮、拖拽重排、单页旋转、状态标签 |
 | `lib/pdf.ts` | 70 | pdfjs 加载、页面渲染为 PNG/base64、`--- 第 X 页 ---` 合并 |
-| `components/SettingsDrawer.tsx` | 297 | 设置抽屉、路径、诊断、焦点陷阱 |
+| `components/SettingsDrawer.tsx` | 318 | 设置抽屉、路径、诊断、焦点陷阱、公式精度（beams 1–6） |
 | `components/Ui.tsx` | 105 | Badge/Spinner/Switch/Segmented/StatusRow/Kbd |
 | `styles/tokens.css` | 169 | 唯一颜色/字号/间距/动效 token 源 |
 | `styles/app.css` | 1186 | 主窗口布局与组件样式 |
@@ -116,12 +119,12 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | 文件 | 行数 | 作用 |
 | --- | --- | --- |
 | `src/lib.rs` | 362 | Tauri builder、AppState、单实例插件、托盘、全局热键、窗口关闭、诊断 |
-| `src/commands.rs` | 602 | invoke 命令、识别编排、PDF 文件读取、自动复制、剪贴板序列号保护、热键单飞 |
+| `src/commands.rs` | 626 | invoke 命令、识别编排、PDF 文件读取、自动复制、剪贴板序列号保护、热键单飞 |
 | `src/workers.rs` | 481 | Python worker 生命周期、JSONL、启动/调用超时、临时图片、重启 |
 | `src/native_ocr.rs` | 162 | Windows.Media.Ocr（BGRA、zh 优先、标点/空格归一化）**仅 Windows** |
 | `src/native_ocr_stub.rs` | 13 | 非 Windows 占位实现：同名 API，始终 `Err`，由 RapidOCR 兜底 |
 | `src/images.rs` | 109 | 剪贴板/文件图片、PNG + 预览 data URL、内存图片仓库 |
-| `src/settings.rs` | 118 | 设置 JSON 默认值/读写/路径推导 |
+| `src/settings.rs` | 281 | 设置 JSON 默认值/读写/路径推导、`formula_beams`（默认 4，1–6 钳制）、4 个默认值单元测试 |
 | `src/toast.rs` | 103 | Toast 位置、WS_EX_NOACTIVATE、焦点恢复、3 s 自动隐藏 |
 | `src/export.rs` | 136 | TXT/XLSX 写入（含单元测试）与 rfd 保存对话框 |
 | `Cargo.toml` / `Cargo.lock` | — | Rust 依赖锁定（Tauri 2.13、windows 0.62、单实例插件；`Cargo.lock` 已入库） |
@@ -137,7 +140,9 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | --- | --- | --- |
 | `ocr_worker.py` | 241 | RapidOCR + RapidTable JSONL worker；HTML 表格归一化、行排序、stderr 日志重定向 |
 | `formula_worker.py` | 158 | TexTeller 常驻 worker；CUDA/MPS/CPU 设备选择、离线环境变量、模型目录解析、LaTeX 清洗 |
-| `requirements.txt` | — | `rapidocr==3.10.0`、`rapid-table==3.0.2`、`tqdm==4.70.1` |
+| `requirements.txt` | — | `rapidocr==3.10.0`、`rapid-table==3.0.2`、`tqdm==4.70.1`、`pymupdf==2.2` |
+| `tools/headless_mcp.py` | 481 | 无界面 stdio MCP 服务器：双 worker 子进程监管、`ocr_formula`/`ocr_text_table`/`render_pdf_pages`/`set_formula_beams`/`get_config` |
+| `tools/test_headless_mcp.py` | 169 | MCP 冒烟测试（协议、五工具、beams 双轨、PDF、错误码） |
 | `setup_sidecar.ps1` | 45 | 创建 `sidecar\.venv`（Py3.13）、装依赖、预置表格模型、预热 |
 | `models/slanet-plus.onnx` | 7.4 MB | RapidTable 表格结构模型（离线必需） |
 | `tools/test_workers.py` | — | 三个 worker 的协议冒烟测试 |
@@ -167,7 +172,8 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 - **默认文本引擎 RapidOCR 3.10**；Windows OCR 作为可选快路径，失败/空结果自动互相回退。
 - **3 秒 Toast**：独立透明置顶窗口；CSS `scaleX(0→1) 3000ms linear`，3.0 s 完成后 120 ms 淡出；Rust 3.45 s 兜底隐藏。
 - **表格**：RapidTable SLANet_plus → HTML → Python 解析成矩形 rows → 前端可编辑网格；TXT 分隔符默认 `|`；XLSX 由 `rust_xlsxwriter` 生成。
-- **公式**：TexTeller 常驻 worker，首次加载约 7–10 s，之后约 2 s/张（RTX 3070）。
+- **公式**：TexTeller 常驻 worker，首次加载约 7–10 s，之后约 2 s/张（RTX 3070）。`beams` 默认 4（1–6 可调，设置项 `formulaBeams`）；每次公式请求随 payload 下发，修改不重启模型。实测 beams=1 会把 `-\infty` 误读为 `\cdots`，故默认保持 4。
+- **无界面 MCP**：`sidecar/tools/headless_mcp.py` 用 stdio JSON-RPC 暴露同一套能力；按需以各自解释器拉起 `ocr_worker` / `formula_worker` 子进程并复用其 JSONL 协议，不依赖 Tauri、不读写 `settings.json`，`beams` 为 MCP 会话内默认值（可单次覆盖）。
 - **生命周期保护**：worker 启动/调用均带超时看门狗（超时 `taskkill /T /F` 整棵进程树）；重启/设置路径变更走后台线程；热键单飞；剪贴板序列号变化时跳过自动复制。
 - **单实例**：`tauri-plugin-single-instance` 在二次启动时聚焦已有窗口，避免重复托盘与重复 Python worker。
 - **PDF**：pdfjs 在前端按页渲染 → base64 经 `load_image_base64` 入 ImageStore，逐页识别、10 页一批、按当前页序合并；后端不引入 PyMuPDF。Windows 下 `read_file_base64` / `load_image_base64` / `pick_file_path` 已改为 blocking-pool async，避免批次阻塞 WebView。
@@ -191,6 +197,10 @@ Windows 11 / macOS 本地离线桌面识别工具：**文本 → 剪贴板**、*
 | T102B | Codex / gpt-6.2-sol（写入） | ✅ VERIFIED — `settings.rs` 跨平台探测、`workers.rs` 可用性降级、`commands.rs` preload |
 | T102C | Codex / gpt-6.2-sol（写入） | ✅ VERIFIED — 平台化占位符 + 结果显示 MPS |
 | T103 | Codex / gpt-6.2-sol（只读审计） | PENDING — 回归审计 |
+| T104 | DSH 3× 只读子代理 | ✅ VERIFIED — sidecar 可复用性、Tauri 配置持久化、设置 UI/文档三路并行探查 |
+| T105a | agy（1-shot 只读） | ⛔ 超时熔断（85 s 无产出）；claude-sonnet-5-5 兜底亦超 180 s → 由 DSH 定稿规格 |
+| T105b | Codex / gpt-6.2-sol（写入） | ✅ VERIFIED — `formula_beams` 前端/TS/Rust/请求 payload 全链路 |
+| T106 | Codex / gpt-6.2-sol（只读审计） | ✅ 见 `.ai_handoff/T006_codex.log` 结论 |
 
 ## 7. 已知问题 / 后续 TODO
 

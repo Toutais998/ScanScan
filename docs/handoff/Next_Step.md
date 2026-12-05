@@ -1,64 +1,29 @@
-# Next_Step · 后续工作建议
+# 后续行动项（Next Steps）
 
-> 本轮完成 PDF 多页批量识别、macOS 托盘区域截屏、就地模式切换、macOS 原生标题栏与菜单。
+> 本次（2026-12-05）已交付：无界面 MCP 服务器 + 公式 `beams` 双轨设置（GUI 默认 4 / MCP 覆盖）。以下按优先级排列。
 
-## P0 · 必须尽快处理
+## P0 — 建议尽快在真机 GUI 上确认（本次未能交互验证）
 
-### 1. 托盘截屏的人工验收
+1. **设置界面视觉回归**：启动 `npm run tauri dev`（vcvars64 环境）→ `Ctrl+,` 打开设置 → 确认「通用 → 公式精度」行在 400px 抽屉内不换行、不挤压标签；1–6 六段按钮的选中态/焦点环（Tab 键）正常；深色/浅色主题与 125%/150% DPI 下均正常。
+2. **设置持久化闭环**：把公式精度改为 `2` → 关闭再打开设置确认仍为 2 → 检查 `%APPDATA%\com.scanscan.desktop\settings.json` 中 `"formulaBeams": 2` → 删掉该键重启应用，确认回落为 4 且其他路径设置未丢失。
+3. **公式请求实际带参**：在公式模式识别一张图，确认 `logs/formula-worker.log` 无异常、结果与修改前一致（`beams=4` 时）；改为 `1` 时应能复现 `-\infty → \cdots` 的误读（说明参数确实生效）。注意本机实测 `beams=1` 并未更快（GPU 单图场景解码不是瓶颈），主要影响准确率。
+4. **UI 截图更新**：运行 `pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_modes.ps1` 重新生成 `screenshots/ui-settings.png` 等截图，确认无视觉回归。
 
-- 现状：触发/取消链路已实现并静态审计通过，但交互式框选无法自动化，未完成「真实框选 → 自动识别」实拍。
-- 建议：手动单击菜单栏托盘图标 → 框选一段带文字的屏幕区域 → 确认主窗口自动聚焦并出现识别结果；同时确认未授权「屏幕录制」时的兜底提示。
+## P1 — 跨平台与集成
 
-### 2. 代码签名与公证
+5. **macOS 复测**：`npm run build` + `CARGO_TARGET_DIR=/tmp/scanscan-target cargo check`；用 `sidecar/.venv/bin/python3 sidecar/tools/test_headless_mcp.py` 跑一遍 MCP 冒烟（预期 `device=mps`；若 `hf_texteller` 不存在，MCP 会自动留空模型目录走离线 HF 缓存）。
+6. **MCP 客户端接入实测**：在 Claude Desktop / Cursor 的 MCP 配置中加入 README「无界面 MCP 服务器」章节的 JSON，确认 `tools/list` 可见 5 个工具，并实跑一次 `ocr_formula`；注意 Windows JSON 路径需双反斜杠。
+7. **MCP 打包一致性**：macOS `.app` 的 `Resources/sidecar/` 是构建期快照，`headless_mcp.py` 若要随包分发，需重新构建 `.app`；当前 MCP 推荐直接从仓库运行（`sidecar/tools/headless_mcp.py`）。
 
-- 现状：ad-hoc 签名，仅本机可用。
-- 建议：Developer ID → `bundle.macOS.signingIdentity` → `notarytool` → `stapler`。
+## P2 — 可选增强
 
-## P1 · 体验与稳健性
+8. **MCP 工具扩展**：如需纯文本工具，可加 `ocr_text`（只跑 text op，省掉表格推理）；如需批量，可加 `ocr_pdf_pages(pdf_path, op, beams)` 组合渲染+识别。
+9. **`retry_beams` 策略细化**：当前仅在结果为空/明显无效时用 `retry_beams` 重试一次；可考虑“beams=1 结果与 beams=4 结果不一致时升级重试”的启发式（会增加耗时，需评估）。
+10. **MCP 并发**：当前串行处理请求（worker 单实例）。若需并发，需要在每个 worker 前加请求队列，并明确 GPU 显存竞争策略。
+11. **`headless_mcp.py` 体积收敛**：如团队更看重 150–250 行目标，可将 worker 监管与路径解析拆到 `sidecar/tools/worker_bridge.py`，主入口只保留协议与工具层；本次为“单文件零依赖”保留了 481 行实现。
 
-### 3. PDF 批次可配置与取消
+## 已知限制（与本次实现相关）
 
-- 现状：固定 10 页/批，无「取消当前批次」按钮。
-- 建议：设置中提供批大小（5/10/20），并在批次运行时提供取消入口（中断后保留已完成页）。
-
-### 4. PDF 性能
-
-- 现状：串行渲染 + 串行识别，10 页文本约 5–6 s；公式模式每页 ~6 s，10 页约 1 分钟。
-- 建议：预渲染下一页（overlap），公式模式给出预计耗时提示。
-
-### 5. 拖拽重排的可测性
-
-- 现状：HTML5 DnD 无法被自动化脚本可靠模拟。
-- 建议：补充键盘重排（如 ⌥↑/⌥↓ 移动选中页），既提升可达性也便于回归测试。
-
-### 6. Windows 实机回归（已完成 2026-12-04）
-
-- Windows release 已重新构建（MSVC x64，6.85 MB）；`e2e_smoke.ps1` 热键链路 PASS；`scripts/windows/Test-ScanScan.ps1 -CheckSingleInstance` 全部 PASS；`scripts/windows/Test-PdfFlow.ps1` 打开 3 页 PDF、批次识别并合并复制 PASS。
-- Windows 侧额外把 `read_file_base64` / `load_image_base64` / `pick_file_path` 改为 blocking-pool async，避免 PDF 批次阻塞 WebView；`test_workers.py` 在 Windows 下自动传入 `SCANSCAN_TEXTELLER_MODEL`。
-- 仍未覆盖：Windows 125%/150% DPI、副屏 Toast 与干净机器离线启动。
-
-## P2 · 长期演进
-
-### 7. PDF 版面分析
-
-- 目前 PDF 页按整页当图片识别；可引入版面检测，自动区分文本/表格/公式区域后分别送对应引擎。
-
-### 8. 双平台 CI
-
-- GitHub Actions matrix（windows-latest + macos-latest）：`npm run build`、`cargo check`、worker 冒烟、PDF 批次脚本化回归。
-
-### 9. 文档持续同步
-
-- 任何行为变化同步 `README.md` / `AGENTS.md` / `File_Scan.md` 与 `docs/handoff/`；提交信息必须使用简体中文（`AGENTS.md` §12）。
-
-## 复现本轮验收
-
-```bash
-cd /Users/huzirui/Desktop/Code/ScanScan
-npm run build
-CARGO_TARGET_DIR=/tmp/scanscan-target cargo check --manifest-path src-tauri/Cargo.toml
-CARGO_TARGET_DIR=/tmp/scanscan-target npm run tauri build -- --config src-tauri/tauri.macos.conf.json
-codesign --force --deep --sign - /tmp/scanscan-target/release/bundle/macos/ScanScan.app
-rm -rf /Applications/ScanScan.app && cp -R /tmp/scanscan-target/release/bundle/macos/ScanScan.app /Applications/
-open -a /Applications/ScanScan.app   # 打开 12 页 PDF → 开始识别（第 1–10 页）→ pbpaste 检查分页文本
-```
+- MCP 服务器启动时不预热模型，首次公式调用约 7–10 s（CUDA 首次实测含初始化 57.7 s，之后 4.2 s/张）；如需更快可设置环境变量预热（后续可加 `SCANSCAN_MCP_PRELOAD=1`）。
+- `render_pdf_pages` 单次最多 50 页，超出会截断；渲染结果落在系统临时目录（`%TEMP%\scanscan-mcp`，CJK 系统则 `C:\ProgramData\ScanScan\tmp\mcp`）。
+- MCP 会话默认 `beams` 只存在于进程内存，客户端重连后回到 4（符合“不改用户 GUI 设置”的要求）。

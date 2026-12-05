@@ -34,7 +34,7 @@ Everything is offline at runtime. Do not add telemetry, cloud OCR, login, or net
 - Sidecar venv: `uv venv --python 3.13 sidecar/.venv` (CPython 3.13.18) + `uv pip install -r sidecar/requirements.txt`; onnxruntime 1.32.0 arm64 verified. A copy lives at `~/.scanscan/sidecar-venv` (231 MB) so the installed `.app` keeps working when the checkout is renamed.
 - TexTeller is deployed at `/Users/huzirui/Desktop/Code/Python/TexTeller` (1.6 GB): venv `.venv` = **Python 3.14.10**, torch 2.14.0 + torchvision 0.29.0 + transformers 4.47.0 + texteller 1.0.2. `torch.backends.mps.is_available()` = true.
 - There is **no** `hf_texteller/` directory on macOS; weights live only in `~/.cache/huggingface/hub/models--OleehyO--TexTeller` (1.1 GB). `load_model(None)` resolves the default repo `OleehyO/TexTeller` from that cache with `HF_HUB_OFFLINE=1`.
-- Verified macOS formula latency (sample `assets/samples/formula.png`, beams=4): model load ~7.6-10.4 s, MPS inference **5.3-6.7 s**; CPU is ~11 s. beams=1 misreads `-\infty`, so keep beams=4.
+- Verified macOS formula latency (sample `assets/samples/formula.png`, beams=4): model load ~7.6-10.4 s, MPS inference **5.3-6.7 s**; CPU is ~11 s. beams=1 misreads `-\infty` (`\cdots`), so the GUI default stays beams=4; users may lower it in Settings only knowingly.
 
 ## 3. Repository layout
 
@@ -55,6 +55,7 @@ ScanScan/
 │  └─ tauri.macos.conf.json      macOS-only overlay (bundle.active, .app target, .icns,
 │                                bundle.resources -> Resources/sidecar)
 ├─ sidecar/                      ocr_worker.py, formula_worker.py, requirements, models, .venv
+│  └─ tools/                     test_workers.py, headless_mcp.py (GUI-free stdio MCP server), test_headless_mcp.py
 ├─ assets/samples/               Chinese text/table/formula smoke-test images
 ├─ scripts/                      build icons + smoke/E2E scripts
 └─ screenshots/                  actual UI screenshots from E2E runs
@@ -157,6 +158,7 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 - Settings default text engine is **`rapid`** (RapidOCR). Windows OCR is opt-in (`native`). Either engine auto-falls back to the other on error/empty output; on macOS the native engine always errors and RapidOCR takes over. Do not remove the fallback.
 - Text auto-copy is performed in Rust and the success toast is shown from Rust. The global hotkey always copies, regardless of the main-window auto-copy setting.
 - Formula worker sets `HF_HUB_OFFLINE=1` and `TRANSFORMERS_OFFLINE=1`. Never let it download from HuggingFace.
+- `sidecar/tools/headless_mcp.py` is a GUI-free stdio JSON-RPC (MCP) entry that spawns the same two JSONL workers as child processes (one interpreter each) and exposes `ocr_formula` / `ocr_text_table` / `render_pdf_pages` / `set_formula_beams` / `get_config`. It keeps its own session `beams` default and never writes `settings.json`.
 - The toast window is transparent, always-on-top, skip-taskbar, and must not steal focus. `toast.rs` sets `WS_EX_NOACTIVATE` and restores the previous foreground window on Windows; on macOS it uses `set_focusable(false)` + `set_ignore_cursor_events(true)` + `set_visible_on_all_workspaces(true)`. Keep this behavior.
 - The main window close button hides to tray instead of exiting. Tray quit calls `app.exit(0)`.
 - Single-instance is enforced by `tauri-plugin-single-instance`: the second launch calls `show_main` and exits, so there is only ever one tray icon and one pair of Python workers.
@@ -184,7 +186,8 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 - TexTeller root discovery (`tex_root_candidates`) tries, in order: `<root>/../Python/TexTeller` (macOS layout), `<root>/../../Python/TexTeller` (Windows layout), `$HOME/TexTeller`, then the platform fallback (`D:\Code\Project\Python\TexTeller` on Windows). The first candidate containing a `.venv` wins.
 - `formula_model_dir` defaults to `<tex_root>/hf_texteller` only when that directory exists; otherwise it is empty, which means "use the TexTeller default repo from the offline HF cache". An explicitly empty value is preserved on non-Windows.
 - `preload_formula` defaults to `cfg!(windows) || <resolved formula python>.is_file()`; every preload path (`ensure`) additionally degrades to status `unavailable` (never `error`) when the interpreter is missing, so the titlebar never shows a false `服务异常`.
-- Changing OCR/TexTeller paths in Settings restarts workers. Theme/engine/delimiter changes apply immediately.
+- `formula_beams` (`formulaBeams` in JSON) is an integer 1-6, default **4**; it is read per formula request and forwarded as `"beams"`, so changing it never restarts the model. An old `settings.json` without the key loads as 4, and out-of-range values fall back to 4.
+- Changing OCR/TexTeller paths in Settings restarts workers. Theme/engine/delimiter/beams changes apply immediately.
 - `settings.json` persists absolute interpreter paths once the user edits any setting. After moving the checkout, delete that file (or re-pick the paths / set `SCANSCAN_OCR_PYTHON`) — defaults alone cannot override a saved value.
 - The app's identifier is `com.scanscan.desktop`; product name is `ScanScan`.
 
@@ -199,6 +202,12 @@ Creates `sidecar\.venv` with Python 3.13, installs `rapidocr==3.10.0`, `rapid-ta
 # Native Windows OCR unit test
 $bat = "D:\Code\VisualStudio_Community\VC\Auxiliary\Build\vcvars64.bat"
 cmd /c "call `"$bat`" >nul 2>&1 && cargo test --manifest-path src-tauri\Cargo.toml --lib native_ocr -- --nocapture"
+
+# Settings defaults (formula_beams legacy/missing/clamping)
+cmd /c "call `"$bat`" >nul 2>&1 && cargo test --manifest-path src-tauri\Cargo.toml --lib settings -- --nocapture"
+
+# Headless MCP server (protocol + 5 tools, ends with `SMOKE RESULT: PASS`)
+& sidecar\.venv\Scripts\python.exe sidecar\tools\test_headless_mcp.py
 
 # End-to-end: global hotkey, clipboard image, OCR, toast, clipboard result
 pwsh -ExecutionPolicy Bypass -File .\scripts\e2e_smoke.ps1
@@ -236,7 +245,7 @@ Expected results:
 3. **Tauri feature allowlist**: `tauri-build` compares the `tauri` dependency features with `tauri.conf.json`. A platform-only feature in either place breaks the other platform. Keep config and features in sync; `macos-private-api` is obsolete (no-op since 2.12.1).
 4. **Toast focus**: on Windows a normal `show()` may activate the window; the code sets `WS_EX_NOACTIVATE` and restores the previous foreground HWND — test with a foreground app open. On macOS the toast cannot float above fullscreen Spaces without an `NSPanel`; document rather than add private-API crates.
 5. **Long worker startup**: TexTeller model load takes 7-10 s. UI must stay interactive; do not add synchronous waits on the UI thread. Recognition commands already use `spawn_blocking`.
-   - **macOS device**: the formula worker selects CUDA -> MPS -> CPU (`SCANSCAN_TEXTELLER_DEVICE` overrides). MPS is ~1.6x faster than CPU here. Do NOT implement an in-process MPS->CPU retry: `img2latex` moves the shared model in place, so a failed transfer can leave mixed device placement; use a fresh worker instead. `beams` must stay 4 - beams=1 visibly misreads `-\infty`.
+   - **macOS device**: the formula worker selects CUDA -> MPS -> CPU (`SCANSCAN_TEXTELLER_DEVICE` overrides). MPS is ~1.6x faster than CPU here. Do NOT implement an in-process MPS->CPU retry: `img2latex` moves the shared model in place, so a failed transfer can leave mixed device placement; use a fresh worker instead. The GUI default for `beams` must stay 4 - beams=1 visibly misreads `-\infty`; the Settings control (1-6) is user opt-in, and MCP clients may override it per call without touching the GUI value.
 6. **Windows OCR quality**: it is fast but can misread Chinese characters and normalise punctuation. Keep RapidOCR as the default; do not switch defaults based only on latency.
 7. **Clipboard image**: arboard returns RGBA; the app converts to PNG and uses Windows OCR BGRA compositing on white. Do not assume the clipboard has an image; return the friendly error.
 8. **CJK paths**: never pass a CJK path to Python/OpenCV. Always use the ASCII temp-file helper.
@@ -288,6 +297,7 @@ This project follows the global multi-agent protocol:
 - [ ] `cargo check --manifest-path src-tauri/Cargo.toml` passes inside vcvars (Windows) **and** on macOS.
 - [ ] `cargo test --lib native_ocr` passes (Windows).
 - [ ] `test_workers.py` returns ok for text/table/formula (Windows); macOS worker smoke returns text + table.
+- [ ] `test_headless_mcp.py` ends with `SMOKE RESULT: PASS`; `cargo test --lib settings` passes with a legacy `settings.json` lacking `formulaBeams` (defaults to 4).
 - [ ] macOS formula worker reaches `ready` with `device=mps` and returns correct LaTeX for `assets/samples/formula.png` in <= 15 s.
 - [ ] `e2e_smoke.ps1` ends with `E2E RESULT: PASS` (hotkey + clipboard + toast).
 - [ ] Windows: launching the exe twice keeps one instance and focuses the existing window.

@@ -318,11 +318,20 @@ pub async fn recognize_formula(app: AppHandle, image_id: String) -> Result<Formu
     tauri::async_runtime::spawn_blocking(move || {
         let state = app2.state::<AppState>();
         let stored = state.images.get(&image_id)?;
+        let settings = state
+            .settings
+            .lock()
+            .map_err(|_| "配置锁失败".to_string())?
+            .clone();
         workers::with_temp_image(&stored.png, |path| {
             let response = workers::call(
                 &app2,
                 Kind::Formula,
-                json!({ "op": "formula", "image": path.to_string_lossy(), "beams": 4 }),
+                json!({
+                    "op": "formula",
+                    "image": path.to_string_lossy(),
+                    "beams": settings.formula_beams,
+                }),
             )?;
             if response.get("ok").and_then(|v| v.as_bool()) != Some(true) {
                 return Err(response
@@ -450,6 +459,9 @@ pub fn update_settings(app: AppHandle, settings: Settings) -> Result<Settings, S
     }
     if !matches!(next.theme.as_str(), "dark" | "light" | "system") {
         next.theme = "dark".to_string();
+    }
+    if !(1..=6).contains(&next.formula_beams) {
+        next.formula_beams = 4;
     }
     next.save(&state.settings_path)?;
     *state
