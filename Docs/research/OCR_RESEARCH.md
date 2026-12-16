@@ -1,5 +1,7 @@
 # 离线 OCR / 表格 / 公式选型调研（2026-12-02）
 
+> 历史调研快照：当前实现以 RapidOCR 为默认文本引擎、Windows OCR 为可选快路径；最新架构与行为请以 `README.md`、`AGENTS.md` 和 `File_Scan.md` 为准。
+
 > 星数取 GitHub API 当日值；速度为本机实测（Win11 / Ryzen 7 5800X / Python 3.13.15 / onnxruntime 1.32）或官方基准；「推断」= 未实测。
 
 ## 1. 候选对比

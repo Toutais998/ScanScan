@@ -19,7 +19,7 @@ dist-ssr/
 # ---- Rust / Tauri build output ----
 target/
 src-tauri/target/
-src-tauri/gen/schemas/
+src-tauri/gen/
 
 # ---- Python ----
 __pycache__/
@@ -76,5 +76,17 @@ logs/
 .temp/
 tmp/
 
-# ---- Cross-agent handoff packets (local only) ----
+# ---- Local agent state & tool caches ----
 .ai_handoff/
+.pi/
+.claude/
+.codex/
+.cursor/
+.cache/
+.turbo/
+.eslintcache
+.vite-temp/
+*.pid
+
+# ---- Local screenshots / visual evidence ----
+screenshots/

@@ -1,5 +1,7 @@
 # ScanScan 独立架构 / 代码审查报告
 
+> 历史复审快照（2026-12-02）：文中部分问题已在后续提交修复（如单实例、worker 超时、Windows 本地化等）；当前状态请以 `README.md`、`AGENTS.md` 与 `File_Scan.md` 为准。
+
 - 报告 ID：T004（替代 T002 Codex 审查；Codex provider HTTP 403 不可用）
 - 审查角色：独立 reviewer（只读审查，未修改任何源码；仓库中仅新增本文件）
 - 审查日期：2026-12-02 18:20–18:45（Asia/Shanghai）
@@ -32,7 +34,7 @@
 已核实的运行证据：
 
 - `src-tauri/target/debug/scanscan.exe`（18:32:56）与 `src-tauri/target/release/scanscan.exe`（18:37:55，6.5 MB，已 strip）存在；无 `bundle/` 目录（`bundle.active=false`）。
-- `screenshots/ui-table-result.png`：5×4 表格识别成功，448 ms，界面显示“服务就绪”；`screenshots/ui-formula-result.png`：LaTeX + KaTeX 预览，GPU·CUDA，2015 ms；`screenshots/clipboard-result.txt`：文本 OCR 结果匹配样例（星野/采购/验收）。说明三条主链路在本机已跑通。
+- 历史截图证据（`screenshots/ui-table-result.png`、`screenshots/ui-formula-result.png`、`screenshots/clipboard-result.txt`）：5×4 表格识别成功，448 ms，界面显示“服务就绪”；LaTeX + KaTeX 预览，GPU·CUDA，2015 ms；文本 OCR 结果匹配样例（星野/采购/验收）。说明三条主链路在当时的本机已跑通；这些截图已随仓库最小化清理移除。
 - `%APPDATA%\com.scanscan.desktop\` 只有 `logs/`（`ocr-worker.log`、`formula-worker.log`），没有 `settings.json`：设置从未被保存过（“设置持久化”未验证）。
 - 进程树（18:31 实测）：`scanscan.exe`(19376) 的 worker 是**两级 python**：OCR 为 `sidecar\.venv\Scripts\python.exe`(23472) → 同命令行 python(18140)；公式为 `TexTeller\.venv\Scripts\python.exe`(18348) → 同命令行 python(12116)。
 - 全仓库 grep `timeout|recv_timeout|RunEvent|on_exit|ExitRequested|single_instance|window-state` 无命中（src-tauri/src）。

@@ -1,6 +1,6 @@
 # ScanScan — Desktop OCR Workbench Design Spec (v1)
 
-> Status: approved-for-build by direct user request (2026-12-02). Architecture decisions were delegated to the Lead + Codex review. This file is the single design/contract source for the first build.
+> Status: approved-for-build by direct user request (2026-12-02). Architecture decisions were delegated to the Lead + Codex review. This file records the original v1 design baseline; later milestones added macOS support, PDF workspaces, tray capture, formula `beams`, and the headless MCP server. For current behavior and contracts see `README.md`, `AGENTS.md`, and `File_Scan.md`.
 
 ## 1. Product outcome
 A fast, offline Windows 11 desktop recognition workbench. One main window, three modes:
@@ -137,7 +137,7 @@ ScanScan/
 ## 9. Non-goals (v1)
 Screen-region screenshot capture, PDF import, batch queue, cloud APIs, auto-update, code signing, MSI installer packaging (documented as follow-up), Linux.
 
-> **2026-12-04 update: macOS is no longer a non-goal.** The macOS port (arm64 `aarch64-apple-darwin`, `.app` bundle, ad-hoc signed) is implemented. Windows behaviour is preserved; macOS-only bundle settings live in `src-tauri/tauri.macos.conf.json`. See [`docs/handoff/HANDOFF_SUMMARY.md`](handoff/HANDOFF_SUMMARY.md) and `AGENTS.md` §4 for the cross-platform guardrails.
+> **2026-12-04 update: macOS is no longer a non-goal.** The macOS port (arm64 `aarch64-apple-darwin`, `.app` bundle, ad-hoc signed) is implemented. Windows behaviour is preserved; macOS-only bundle settings live in `src-tauri/tauri.macos.conf.json`. See [`Docs/HANDOFF_SUMMARY.md`](HANDOFF_SUMMARY.md) and `AGENTS.md` §4 for the cross-platform guardrails.
 
 ### 9.1 macOS self-contained bundle (2026-12-04)
 
@@ -150,4 +150,4 @@ Screen-region screenshot capture, PDF import, batch queue, cloud APIs, auto-upda
 - Node 24.20, npm registry reachable; Python 3.14 system, 3.13 available for sidecar; TexTeller venv Python 3.13.15 with torch 2.14.0+cu126.
 - Windows OCR packs installed: zh-cn, en-us, de-de.
 - TexTeller model dir `D:\Code\Project\Python\TexTeller\hf_texteller` (~1.1 GB); GPU smoke-tested previously.
-- macOS (2026-12-04): TexTeller at `/Users/huzirui/Desktop/Code/Python/TexTeller`, Python 3.14.10 + torch 2.14.0 (MPS), weights in `~/.cache/huggingface/hub/models--OleehyO--TexTeller` (1.1 GB). MPS inference 5.3-6.7 s/figure at beams=4 after a 7.6-10.4 s model load.
+- macOS (2026-12-04): TexTeller under an external `$HOME/.../Python/TexTeller` checkout (discovered via `tex_root_candidates()`), Python 3.14 + torch 2.14 (MPS), weights in `~/.cache/huggingface/hub/models--OleehyO--TexTeller` (1.1 GB). MPS inference 5.3-6.7 s/figure at beams=4 after a 7.6-10.4 s model load.
